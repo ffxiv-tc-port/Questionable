@@ -65,6 +65,9 @@ internal static class AetheryteShortcut
         ILogger<UseAetheryteShortcut> logger,
         AetheryteFunctions aetheryteFunctions,
         QuestFunctions questFunctions,
+        GameFunctions gameFunctions,
+        AlliedSocietyData alliedSocietyData,
+        TerritoryData territoryData,
         IClientState clientState,
         IObjectTable objectTable,
         IChatGui chatGui,
@@ -75,10 +78,25 @@ internal static class AetheryteShortcut
     {
         private DateTime _continueAt;
         private bool _teleported;
+        private EAetheryteLocation _targetAetheryte;
+
+        /// <summary>MoveTo 在目標位於別張地圖時排的工作：建立當下不決定目的地，開始那一幀才挑最近已開啟的乙太之光。</summary>
+        private bool IsAutoTarget => Task.TargetAetheryte == EAetheryteLocation.None;
 
         protected override bool Start()
         {
-            return !ShouldSkipTeleport();
+            if (ShouldSkipTeleport())
+            {
+                return false;
+            }
+
+            // 上一步引發的換區可能還沒開始讀取；先等一秒再判斷是否已抵達，避免剛好被傳走時又自己傳送一次。
+            if (IsAutoTarget)
+            {
+                _continueAt = DateTime.Now.AddSeconds(1);
+            }
+
+            return true;
         }
 
         public override ETaskResult Update()
@@ -90,6 +108,12 @@ internal static class AetheryteShortcut
 
             if (!_teleported)
             {
+                if (IsAutoTarget && clientState.TerritoryType == Task.ExpectedTerritoryId)
+                {
+                    logger.LogInformation("Already in territory {TerritoryId}, auto aetheryte shortcut not needed", Task.ExpectedTerritoryId);
+                    return ETaskResult.TaskComplete;
+                }
+
                 _teleported = DoTeleport();
                 return ETaskResult.StillRunning;
             }
@@ -120,6 +144,13 @@ internal static class AetheryteShortcut
         private bool ShouldSkipTeleport()
         {
             uint territoryType = clientState.TerritoryType;
+            _targetAetheryte = Task.TargetAetheryte;
+            if (IsAutoTarget)
+            {
+                if (Task.Step == null || !TryResolveAutoTarget(Task.Step, territoryType, out _targetAetheryte))
+                    return true;
+            }
+
             if (Task.Step != null)
             {
                 SkipAetheryteCondition skipConditions = Task.Step.SkipConditions?.AetheryteShortcutIf ?? new();
@@ -225,7 +256,7 @@ internal static class AetheryteShortcut
                         Vector3 pos = objectTable[0]!.Position;
                         if (Task.Step.Position == null)
                         {
-                            if (aetheryteData.CalculateDistance(pos, territoryType, Task.TargetAetheryte) < 100)
+                            if (aetheryteData.CalculateDistance(pos, territoryType, _targetAetheryte) < 100)
                             {
                                 logger.LogInformation("Skipping aetheryte teleport, we're already there");
                                 return true;
@@ -234,7 +265,7 @@ internal static class AetheryteShortcut
                             return false;
                         }
                         float distance_target = (pos - Task.Step.Position.Value).Length();
-                        float distance_aetheryte_to_target = aetheryteData.CalculateDistance(Task.Step.Position.Value, territoryType, Task.TargetAetheryte);
+                        float distance_aetheryte_to_target = aetheryteData.CalculateDistance(Task.Step.Position.Value, territoryType, _targetAetheryte);
                         if (distance_target < Task.Step.CalculateActualStopDistance())
                         {
                             logger.LogInformation("Skipping aetheryte teleport, we're near the target");
@@ -265,9 +296,60 @@ internal static class AetheryteShortcut
             return false;
         }
 
+        /// <summary>
+        ///     自動傳送的退路一律是「略過、照舊等玩家抵達」，不擲例外：步驟自己有傳送捷徑或都市傳送網捷徑、已在目標地圖、
+        ///     需要坐騎、還不會傳送、地圖裡沒有已開啟的乙太之光，都不傳送。
+        /// </summary>
+        private bool TryResolveAutoTarget(QuestStep step, uint territoryType, out EAetheryteLocation target)
+        {
+            target = EAetheryteLocation.None;
+            if (step.AetheryteShortcut != null || step.AethernetShortcut != null)
+            {
+                logger.LogInformation("Skipping auto aetheryte shortcut, step has its own aetheryte/aethernet shortcut");
+                return false;
+            }
+
+            if (territoryType == step.TerritoryId)
+            {
+                logger.LogInformation("Skipping auto aetheryte shortcut, already in territory {TerritoryId}", step.TerritoryId);
+                return false;
+            }
+
+            if (step.Mount != null ||
+                (step.Action is { } action && action.RequiresMount()) ||
+                alliedSocietyData.IsAlliedSocietyMount(gameFunctions.GetMountId()))
+            {
+                logger.LogInformation("Skipping auto aetheryte shortcut, step needs the current mount");
+                return false;
+            }
+
+            if (!aetheryteFunctions.IsTeleportUnlocked())
+            {
+                logger.LogInformation("Skipping auto aetheryte shortcut, teleport is not unlocked");
+                return false;
+            }
+
+            Vector3 position = step.Position
+                               ?? (step.Aetheryte is { } aetheryte && aetheryteData.Locations.TryGetValue(aetheryte, out Vector3 a) ? a
+                                   : step.AethernetShard is { } shard && aetheryteData.Locations.TryGetValue(shard, out Vector3 b) ? b
+                                   : Vector3.Zero);
+            if (aetheryteData.NearestAetheryteTo(step.TerritoryId, position, aetheryteFunctions.IsAetheryteUnlocked) is not { } nearest)
+            {
+                logger.LogInformation("Skipping auto aetheryte shortcut, no unlocked aetheryte in territory {TerritoryId}", step.TerritoryId);
+                chatGui.PrintError(
+                    $"「{territoryData.GetName(step.TerritoryId) ?? step.TerritoryId.ToString(System.Globalization.CultureInfo.InvariantCulture)}」沒有可傳送的乙太之光（沒有或還沒開啟），無法自動傳送；請手動前往，抵達後會繼續。",
+                    CommandHandler.MessageTag, CommandHandler.TagColor);
+                return false;
+            }
+
+            logger.LogInformation("Auto aetheryte shortcut to {Aetheryte} for territory {TerritoryId}", nearest, step.TerritoryId);
+            target = nearest;
+            return true;
+        }
+
         private bool DoTeleport()
         {
-            if (!aetheryteFunctions.CanTeleport(Task.TargetAetheryte))
+            if (!aetheryteFunctions.CanTeleport(_targetAetheryte))
             {
                 if (!aetheryteFunctions.IsTeleportUnlocked())
                 {
@@ -281,16 +363,16 @@ internal static class AetheryteShortcut
 
             _continueAt = DateTime.Now.AddSeconds(8);
 
-            if (!aetheryteFunctions.IsAetheryteUnlocked(Task.TargetAetheryte))
+            if (!aetheryteFunctions.IsAetheryteUnlocked(_targetAetheryte))
             {
                 throw new ManualActionRequiredException(
-                    $"Aetheryte {Task.TargetAetheryte} is not unlocked",
-                    $"還沒有開啟過乙太之光「{GetAetheryteName(Task.TargetAetheryte)}」，無法傳送過去，已停下自動任務。請先手動前往開啟後，再按開始繼續。");
+                    $"Aetheryte {_targetAetheryte} is not unlocked",
+                    $"還沒有開啟過乙太之光「{GetAetheryteName(_targetAetheryte)}」，無法傳送過去，已停下自動任務。請先手動前往開啟後，再按開始繼續。");
             }
 
             ProgressContext =
                 InteractionProgressContext.FromActionUseOrDefault(() =>
-                    aetheryteFunctions.TeleportAetheryte(Task.TargetAetheryte));
+                    aetheryteFunctions.TeleportAetheryte(_targetAetheryte));
             if (ProgressContext != null)
             {
                 logger.LogInformation("Travelling via aetheryte...");

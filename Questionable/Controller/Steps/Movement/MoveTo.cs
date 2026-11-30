@@ -1,8 +1,10 @@
 ﻿using Dalamud.Plugin.Services;
 using Microsoft.Extensions.Logging;
 using Questionable.Controller.Steps.Common;
+using Questionable.Controller.Steps.Shared;
 using Questionable.Data;
 using Questionable.Model;
+using Questionable.Model.Common;
 using Questionable.Model.Questing;
 using System.Collections.Generic;
 using System.Numerics;
@@ -22,7 +24,7 @@ internal static class MoveTo
         {
             if (step.Position != null)
             {
-                return CreateMoveTasks(step, step.Position.Value);
+                return CreateMoveTasks(quest, step, step.Position.Value);
             }
             else if (step is { DataId: not null, StopDistance: not null })
             {
@@ -35,17 +37,17 @@ internal static class MoveTo
                 Aetheryte: { } aetheryteLocation
             })
             {
-                return CreateMoveTasks(step, aetheryteData.Locations[aetheryteLocation]);
+                return CreateMoveTasks(quest, step, aetheryteData.Locations[aetheryteLocation]);
             }
             else if (step is { InteractionType: EInteractionType.AttuneAethernetShard, AethernetShard: { } aethernetShard })
             {
-                return CreateMoveTasks(step, aetheryteData.Locations[aethernetShard]);
+                return CreateMoveTasks(quest, step, aetheryteData.Locations[aethernetShard]);
             }
 
             return [];
         }
 
-        private IEnumerable<ITask> CreateMoveTasks(QuestStep step, Vector3 destination)
+        private IEnumerable<ITask> CreateMoveTasks(Quest quest, QuestStep step, Vector3 destination)
         {
             if (step.InteractionType == EInteractionType.Jump && step.JumpDestination != null &&
                 (objectTable[0]!.Position - step.JumpDestination.Position).Length() <=
@@ -55,20 +57,12 @@ internal static class MoveTo
                 yield break;
             }
 
-            //if (clientState.TerritoryType != step.TerritoryId &&
-            //    step.TargetTerritoryId == null &&
-            //    step.AetheryteShortcut == null &&
-            //    step.AethernetShard == null &&
-            //    step.InteractionType == EInteractionType.WalkTo ||
-            //    step.InteractionType == EInteractionType.AcceptQuest)
-            //{
-            //    var dest = territoryData.GetName(step.TerritoryId);
-            //    if (dest != null)
-            //    {
-            //        logger.LogInformation($"{clientState.TerritoryType} != {step.TerritoryId}, teleporting to vague string '{dest}'");
-            //        commandManager.ProcessCommand($"/li {dest}");
-            //    }
-            //}
+            // 目標在別張地圖：排一個自動傳送（TargetAetheryte=None），真正要不要傳送由 UseAetheryteShortcut 開始那一幀再判。
+            // 步驟自己帶傳送或都市傳送網捷徑時由那些工作負責，不另排。
+            if (clientState.TerritoryType != step.TerritoryId &&
+                step is { AetheryteShortcut: null, AethernetShortcut: null })
+                yield return new AetheryteShortcut.Task(step, quest.Id, EAetheryteLocation.None, step.TerritoryId);
+
             yield return new WaitCondition.Task(() => clientState.TerritoryType == step.TerritoryId,
                 $"Wait(territory: {territoryData.GetNameAndId(step.TerritoryId)})");
 

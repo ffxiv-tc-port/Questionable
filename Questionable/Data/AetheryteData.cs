@@ -1,6 +1,8 @@
 ﻿using Dalamud.Plugin.Services;
 using Lumina.Excel.Sheets;
 using Questionable.Model.Common;
+using Questionable.Model.Common.Converter;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
@@ -314,6 +316,23 @@ internal sealed class AetheryteData
     public ReadOnlyDictionary<EAetheryteLocation, uint> TerritoryIds { get; }
     public ReadOnlyDictionary<EAetheryteLocation, ushort> AethernetGroups { get; }
     private IReadOnlyList<uint> TownTerritoryIds { get; }
+
+    /// <summary>
+    ///     同一張地圖裡離 <paramref name="position"/> 最近、且 <paramref name="isUnlocked"/> 為真的大型乙太之光（城內乙太之晶不算）；沒有就回 null。
+    ///     沒有座標表的乙太之光距離算無限遠（排最後但仍可選）。
+    /// </summary>
+    public EAetheryteLocation? NearestAetheryteTo(uint territoryId, Vector3 position,
+        Func<EAetheryteLocation, bool> isUnlocked)
+    {
+        return TerritoryIds
+            .Where(x => x.Value == territoryId && AetheryteConverter.IsLargeAetheryte(x.Key))
+            .Select(x => x.Key)
+            .Where(isUnlocked)
+            .OrderBy(x => CalculateDistance(position, territoryId, x))
+            .ThenBy(x => (uint)x)
+            .Select(x => (EAetheryteLocation?)x)
+            .FirstOrDefault();
+    }
 
     public float CalculateDistance(Vector3 fromPosition, uint fromTerritoryType, EAetheryteLocation to)
     {

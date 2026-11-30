@@ -30,6 +30,11 @@ internal sealed class AlliedSocietyData
             { 24, new([1052562, 1008332], EAetheryteLocation.EastShroudHawthorneHut) }
         }.AsReadOnly();
 
+    public bool IsAlliedSocietyMount(ushort? mountId)
+    {
+        return mountId is { } id && Mounts.ContainsKey(id);
+    }
+
     public EAlliedSociety GetCommonAlliedSocietyTurnIn(ElementId elementId)
     {
         if (elementId is QuestId questId)
