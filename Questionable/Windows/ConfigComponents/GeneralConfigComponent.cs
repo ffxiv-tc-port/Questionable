@@ -346,6 +346,22 @@ internal sealed class GeneralConfigComponent : ConfigComponent
                 }
             }
 
+            bool autoTeleportToOtherTerritory = Configuration.General.AutoTeleportToOtherTerritory;
+            if (ImGui.Checkbox("Teleport to the nearest aetheryte when the next step is in another zone".Loc(), ref autoTeleportToOtherTerritory))
+            {
+                Configuration.General.AutoTeleportToOtherTerritory = autoTeleportToOtherTerritory;
+                Save();
+            }
+
+            if (ImGui.IsItemHovered())
+            {
+                using (ImRaii.Tooltip())
+                {
+                    ImGui.Text("When the next quest step is in a different zone and the quest path has no teleport of its own, Questionable teleports to the unlocked aetheryte in that zone closest to the destination.".Loc());
+                    ImGui.Text("When disabled, Questionable waits until you travel there yourself.".Loc());
+                }
+            }
+
             ImGui.Spacing();
             bool autoStepRefreshEnabled = Configuration.General.AutoStepRefreshEnabled;
             if (ImGui.Checkbox("Automatically refresh quest steps when stuck (WIP see tooltip)".Loc(), ref autoStepRefreshEnabled))

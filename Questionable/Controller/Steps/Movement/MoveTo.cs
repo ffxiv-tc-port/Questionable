@@ -18,6 +18,7 @@ internal static class MoveTo
         IObjectTable objectTable,
         AetheryteData aetheryteData,
         TerritoryData territoryData,
+        Configuration configuration,
         ILogger<Factory> logger) : ITaskFactory
     {
         public IEnumerable<ITask> CreateAllTasks(Quest quest, QuestSequence sequence, QuestStep step)
@@ -59,7 +60,8 @@ internal static class MoveTo
 
             // 目標在別張地圖：排一個自動傳送（TargetAetheryte=None），真正要不要傳送由 UseAetheryteShortcut 開始那一幀再判。
             // 步驟自己帶傳送或都市傳送網捷徑時由那些工作負責，不另排。
-            if (clientState.TerritoryType != step.TerritoryId &&
+            if (configuration.General.AutoTeleportToOtherTerritory &&
+                clientState.TerritoryType != step.TerritoryId &&
                 step is { AetheryteShortcut: null, AethernetShortcut: null })
                 yield return new AetheryteShortcut.Task(step, quest.Id, EAetheryteLocation.None, step.TerritoryId);
 

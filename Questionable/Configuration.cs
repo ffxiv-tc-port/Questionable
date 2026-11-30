@@ -62,6 +62,12 @@ internal sealed class Configuration : IPluginConfiguration
         /// <summary>採集點之間直線距離小於這個值（米）就用走的、不上坐騎；0＝停用（一律上坐騎）。</summary>
         public float GatheringWalkWithinDistance { get; set; } = 20f;
         public bool UseTickets { get; set; }
+
+        /// <summary>
+        /// MoveTo 的目標在別張地圖、步驟又沒自帶傳送捷徑時，自動傳送到那張地圖最近的已開啟乙太之光。
+        /// 新欄位、預設開；關掉＝MoveTo 不排這個傳送，等玩家自己抵達。
+        /// </summary>
+        public bool AutoTeleportToOtherTerritory { get; set; } = true;
         public bool HideSponsorButton { get; set; }
         public bool DismissedReportWarning { get; set; }
         public bool ReportsDisabled { get; set; }
