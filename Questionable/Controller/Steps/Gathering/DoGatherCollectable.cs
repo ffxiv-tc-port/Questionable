@@ -44,7 +44,8 @@ internal static class DoGatherCollectable
     {
         private Queue<EAction>? _actionQueue;
 
-        private bool? _expectedScrutiny;
+        private readonly CollectableActionPacing _pacing = new();
+        private EAction? _lastAction;
 
         protected override bool Start()
         {
@@ -91,29 +92,42 @@ internal static class DoGatherCollectable
                 return ETaskResult.TaskComplete;
             }
 
-            if (_expectedScrutiny != null)
+            bool? expectedScrutiny = _pacing.ExpectedScrutiny;
+            switch (_pacing.CheckScrutiny(nodeCondition.ScrutinyActive))
             {
-                if (nodeCondition.ScrutinyActive != _expectedScrutiny)
-                {
+                case CollectableActionPacing.ScrutinyCheck.Waiting:
                     return ETaskResult.StillRunning;
-                }
 
-                // continue on next frame
-                _expectedScrutiny = null;
-                return ETaskResult.StillRunning;
+                case CollectableActionPacing.ScrutinyCheck.TimedOut:
+                    // Answers "was the action accepted but rejected by the game afterwards?"; at most once per used action.
+                    logger.LogInformation(
+                        "Expected scrutiny {Expected} not reached {Seconds:F0}s after {Action}; re-evaluating actions",
+                        expectedScrutiny, CollectableActionPacing.ScrutinyTimeout.TotalSeconds, _lastAction);
+                    _actionQueue = null;
+                    return ETaskResult.StillRunning;
+
+                case CollectableActionPacing.ScrutinyCheck.Reached:
+                    // continue on next frame
+                    return ETaskResult.StillRunning;
             }
 
             if (_actionQueue != null && _actionQueue.TryPeek(out EAction nextAction))
             {
+                if (!_pacing.CanUseAction())
+                {
+                    return ETaskResult.StillRunning;
+                }
+
                 if (gameFunctions.UseAction(nextAction))
                 {
-                    _expectedScrutiny = nextAction switch
+                    _pacing.OnActionUsed(nextAction switch
                     {
                         EAction.ScrutinyMiner or EAction.ScrutinyBotanist => true,
                         EAction.ScourMiner or EAction.ScourBotanist or EAction.MeticulousMiner
                             or EAction.MeticulousBotanist => false,
-                        var _ => null
-                    };
+                        var _ => (bool?)null
+                    });
+                    _lastAction = nextAction;
                     logger.LogInformation("Used action {Action} on node", nextAction);
                     _actionQueue.Dequeue();
                 }
