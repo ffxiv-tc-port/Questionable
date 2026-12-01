@@ -3,6 +3,7 @@ using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Plugin.Services;
 using ECommons.ExcelServices;
+using ECommons.LanguageHelpers;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
@@ -378,8 +379,9 @@ internal static class Interact
                                 Task.Quest.Id, targetJob, reason,
                                 gearsetModule == null ? "gearset module unavailable" : "no gearset for any accepted job",
                                 string.Join(", ", acceptableJobs.Distinct()));
-                            chatGui.PrintError($"Quest {Task.Quest.Info.Name} requires a job like {targetJob}, " +
-                                               "but you do not have a valid job configured in QST Settings.");
+                            chatGui.PrintError(
+                                "Quest ?? requires a job like ??, but you do not have a valid job configured in QST Settings.".Loc(
+                                    Task.Quest.Info.Name, classJobUtils.GetDisplayName(targetJob)));
                             throw new TaskException($"No usable gearset for any job accepted by quest {Task.Quest.Id}");
                         }
 
@@ -410,14 +412,15 @@ internal static class Interact
                                  DateTime.Now - _jobSwitchStartedAt >= JobSwitchGiveUpAfter)
                         {
                             // 套組已經換過這麼多次職業還是不對：主手不在身上、缺靈魂水晶變成基本職業之類，再換也一樣。
-                            string failure = DescribeJobSwitchFailure(gearsetModule, targetJob, playerJob);
+                            (string failure, string failureDisplay) = DescribeJobSwitchFailure(gearsetModule, targetJob, playerJob);
                             logger.LogInformation(
                                 "Cannot switch job for {QuestId}: still {PlayerJob} after {Attempts} gearset changes to {TargetJob} over {Seconds:F0}s, {Failure}; accepted jobs: {AcceptedJobs}",
                                 Task.Quest.Id, playerJob, _jobSwitchAttempts, targetJob,
                                 (DateTime.Now - _jobSwitchStartedAt).TotalSeconds, failure,
                                 string.Join(", ", acceptableJobs.Distinct()));
-                            chatGui.PrintError($"Quest {Task.Quest.Info.Name} requires a job like {targetJob}, " +
-                                               $"but changing to that gearset did not work: {failure}.");
+                            chatGui.PrintError(
+                                "Quest ?? requires a job like ??, but changing to that gearset did not work: ??.".Loc(
+                                    Task.Quest.Info.Name, classJobUtils.GetDisplayName(targetJob), failureDisplay));
                             throw new TaskException($"Gearset change to {targetJob} did not take effect for quest {Task.Quest.Id}");
                         }
                         else
@@ -513,8 +516,8 @@ internal static class Interact
             return classJobUtils.AsIndividualJobs(configured, quest.Id).FirstOrDefault();
         }
 
-        /// <summary>換職失敗的最可能原因，只用於記錄與聊天欄訊息；判斷依序是套組旗標、職業變化、換裝回傳值。</summary>
-        private unsafe string DescribeJobSwitchFailure(RaptureGearsetModule* gearsetModule, Job targetJob, Job playerJob)
+        /// <summary>換職失敗的最可能原因（Log＝英文寫記錄、Display＝聊天欄譯文）；判斷依序是套組旗標、職業變化、換裝回傳值。</summary>
+        private unsafe (string Log, string Display) DescribeJobSwitchFailure(RaptureGearsetModule* gearsetModule, Job targetJob, Job playerJob)
         {
             for(int i = 0; i < 100; ++i)
             {
@@ -524,23 +527,28 @@ internal static class Interact
                     targetJob.Equals((Job)gearset->ClassJob) &&
                     gearset->Flags.HasFlag(RaptureGearsetModule.GearsetFlag.MainHandMissing))
                 {
-                    return $"the main arm of gearset {gearset->Id + 1} is missing from the Armoury Chest";
+                    return ($"the main arm of gearset {gearset->Id + 1} is missing from the Armoury Chest",
+                        "the main arm of gearset ?? is missing from the Armoury Chest".Loc(gearset->Id + 1));
                 }
             }
 
             if (playerJob != targetJob && playerJob == targetJob.GetDowngradedJob())
             {
-                return $"the gearset makes you {playerJob} instead of {targetJob}, the soul crystal is probably missing";
+                return ($"the gearset makes you {playerJob} instead of {targetJob}, the soul crystal is probably missing",
+                    "the gearset makes you ?? instead of ??, the soul crystal is probably missing".Loc(
+                        classJobUtils.GetDisplayName(playerJob), classJobUtils.GetDisplayName(targetJob)));
             }
 
             if (_lastEquipGearsetResult != 0)
             {
-                return $"the game refused the gearset change (result {_lastEquipGearsetResult})";
+                return ($"the game refused the gearset change (result {_lastEquipGearsetResult})",
+                    "the game refused the gearset change (result ??)".Loc(_lastEquipGearsetResult));
             }
 
             return playerJob == _jobSwitchInitialJob
-                ? "the job never changed"
-                : $"the job changed to {playerJob}, which this quest does not accept";
+                ? ("the job never changed", "the job never changed".Loc())
+                : ($"the job changed to {playerJob}, which this quest does not accept",
+                    "the job changed to ??, which this quest does not accept".Loc(classJobUtils.GetDisplayName(playerJob)));
         }
 
         /// <summary>

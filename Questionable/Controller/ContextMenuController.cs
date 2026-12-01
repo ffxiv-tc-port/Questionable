@@ -2,6 +2,7 @@ using Dalamud.Game.Gui.ContextMenu;
 using Dalamud.Game.Text;
 using Dalamud.Plugin.Services;
 using ECommons.ExcelServices;
+using ECommons.LanguageHelpers;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
@@ -20,6 +21,7 @@ namespace Questionable.Controller;
 internal sealed class ContextMenuController : IDisposable
 {
     private readonly IChatGui _chatGui;
+    private readonly ClassJobUtils _classJobUtils;
     private readonly IClientState _clientState;
     private readonly IContextMenu _contextMenu;
     private readonly GameFunctions _gameFunctions;
@@ -46,6 +48,7 @@ internal sealed class ContextMenuController : IDisposable
         IChatGui chatGui,
         IClientState clientState,
         IObjectTable objectTable,
+        ClassJobUtils classJobUtils,
         ILogger<ContextMenuController> logger)
     {
         _contextMenu = contextMenu;
@@ -59,6 +62,7 @@ internal sealed class ContextMenuController : IDisposable
         _gameGui = gameGui;
         _chatGui = chatGui;
         _clientState = clientState;
+        _classJobUtils = classJobUtils;
         //_playerState = playerState;
         _logger = logger;
 
@@ -161,16 +165,16 @@ internal sealed class ContextMenuController : IDisposable
         string lockedReasonn = string.Empty;
 #if !DEBUG
         if (!_questFunctions.IsClassJobUnlocked(classJob))
-            lockedReasonn = $"{classJob} not unlocked";
+            lockedReasonn = "?? not unlocked".Loc(_classJobUtils.GetDisplayName(classJob));
         else if (quantityToGather == 0)
-            lockedReasonn = "No allowances";
+            lockedReasonn = "No allowances".Loc();
         else if (quantityToGather > GameFunctions.GetFreeInventorySlots())
-            lockedReasonn = "Inventory full";
+            lockedReasonn = "Inventory full".Loc();
         else if (_gameFunctions.IsOccupied())
-            lockedReasonn = "Can't be used while interacting";
+            lockedReasonn = "Can't be used while interacting".Loc();
 #endif
 
-        string name = $"{verb} with Questionable";
+        string name = $"{verb} with Questionable".Loc();
         if (!string.IsNullOrEmpty(lockedReasonn))
         {
             name += $" ({lockedReasonn})";

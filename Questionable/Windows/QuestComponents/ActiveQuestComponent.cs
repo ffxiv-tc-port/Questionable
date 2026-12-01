@@ -10,6 +10,7 @@ using ECommons.LanguageHelpers;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using Microsoft.Extensions.Logging;
 using Questionable.Controller;
+using Questionable.Data;
 using Questionable.Controller.Steps;
 using Questionable.Controller.Steps.Shared;
 using Questionable.Functions;
@@ -36,10 +37,12 @@ internal sealed partial class ActiveQuestComponent
     UiUtils uiUtils,
     IChatGui chatGui,
     IDalamudPluginInterface pluginInterface,
+    ClassJobUtils classJobUtils,
     ILogger<ActiveQuestComponent> logger)
 {
     //private readonly IPlayerState _playerState;
     private readonly IChatGui _chatGui = chatGui;
+    private readonly ClassJobUtils _classJobUtils = classJobUtils;
     private readonly CombatController _combatController = combatController;
     private readonly ICommandManager _commandManager = commandManager;
     private readonly Configuration _configuration = configuration;
@@ -451,7 +454,7 @@ internal sealed partial class ActiveQuestComponent
             if (currentQuest.Quest.Info.AlliedSociety != EAlliedSociety.None)
             {
                 ImGui.SameLine();
-                ImGui.Text($"/ {questWork.ClassJob}");
+                ImGui.Text($"/ {_classJobUtils.GetDisplayName(questWork.ClassJob)}");
             }
         }
         else if (currentQuest.Quest.Id is QuestId)

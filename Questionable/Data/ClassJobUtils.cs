@@ -19,6 +19,7 @@ internal sealed class ClassJobUtils
     private readonly ReadOnlyDictionary<Job, sbyte> _classJobToExpArrayIndex;
     private readonly Configuration _configuration;
     private readonly ILogger<ClassJobUtils> _logger;
+    private readonly ReadOnlyDictionary<Job, string> _displayNames;
 
     public readonly ReadOnlyCollection<(Job ClassJob, int Category)> SortedClassJobs;
 
@@ -41,7 +42,17 @@ internal sealed class ClassJobUtils
             .Select(x => (x.ClassJob, x.Priority / 10))
             .ToList()
             .AsReadOnly();
+
+        _displayNames = dataManager.GetExcelSheet<ClassJob>()
+            .Select(x => (Job: (Job)x.RowId, Name: x.Name.ToString()))
+            .Where(x => x.Name.Length > 0)
+            .ToDictionary(x => x.Job, x => x.Name)
+            .AsReadOnly();
     }
+
+    /// <summary>只供顯示：遊戲表裡的職業名（台服即繁中）；查不到時退回列舉名。建構時算好，每幀呼叫不配置。</summary>
+    public string GetDisplayName(Job job)
+        => _displayNames.TryGetValue(job, out string? name) ? name : job.ToString();
 
     public IEnumerable<Job> AsIndividualJobs(EExtendedClassJob classJob, ElementId? referenceQuest)
     {
