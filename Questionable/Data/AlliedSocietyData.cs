@@ -16,7 +16,8 @@ internal sealed class AlliedSocietyData
             { 79, new([1017031, 1016837, 1016838], EAetheryteLocation.DravanianForelandsAnyxTrine) }, //vath
             { 88, new([1017470, 1017432], EAetheryteLocation.ChurningMistsZenith) }, //moogle
             { 89, new([1017322], EAetheryteLocation.ChurningMistsZenith) }, //moogle
-            { 147, new([1024777, 1024912], EAetheryteLocation.FringesPeeringStones) }, //ananta
+            { 147, new([1024777, 1024912], EAetheryteLocation.FringesPeeringStones) }, //ananta marid
+            { 149, new([1024775, 1024900], EAetheryteLocation.FringesPeeringStones) }, //ananta griffin
             { 165, new([1025610], EAetheryteLocation.AzimSteppeDhoroIloh) }, //namazu
             { 137, new([1024218], EAetheryteLocation.RubySeaTamamizu) }, //Kojin  
             { 210, new([1031811], EAetheryteLocation.IlMhegLydhaLran) }, //Pixie
