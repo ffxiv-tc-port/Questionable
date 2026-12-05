@@ -77,9 +77,19 @@ public static class Utils
         return jsonSchemaFiles.Where(x => x != null).Cast<AdditionalText>().ToList();
     }
 
+    private static readonly Uri[] KnownDataSchemas =
+    [
+        new("https://qstxiv.github.io/schema/quest-v1.json"),
+        new("https://qstxiv.github.io/schema/gatheringlocation-v1.json"),
+    ];
+
+    /// <param name="unrecognizedSchema">
+    /// 非 null 時，<c>$schema</c> 缺少或不是任何產生器認得的格式（例：quest-v2）的檔各報一則。
+    /// 另一個產生器的格式不報：兩個產生器會看到同一批 AdditionalFiles。
+    /// </param>
     public static IEnumerable<(T, JsonNode)> GetAdditionalFiles<T>(GeneratorExecutionContext context,
         List<AdditionalText> jsonSchemaFiles, JsonSchema jsonSchema, DiagnosticDescriptor invalidJson,
-        Func<string, T> idParser)
+        Func<string, T> idParser, DiagnosticDescriptor? unrecognizedSchema = null)
     {
         foreach (var additionalFile in context.AdditionalFiles)
         {
@@ -104,8 +114,18 @@ public static class Utils
                 continue;
 
             string? schemaLocation = node["$schema"]?.GetValue<string?>();
-            if (schemaLocation == null || new Uri(schemaLocation) != jsonSchema.GetId())
+            Uri? schemaUri = null;
+            if (schemaLocation == null || !Uri.TryCreate(schemaLocation, UriKind.Absolute, out schemaUri) ||
+                schemaUri != jsonSchema.GetId())
+            {
+                if (unrecognizedSchema != null && (schemaUri == null || !KnownDataSchemas.Contains(schemaUri)))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(unrecognizedSchema, null, name,
+                        schemaLocation ?? "(none)"));
+                }
+
                 continue;
+            }
 
             var evaluationResult = jsonSchema.Evaluate(node, new EvaluationOptions
             {

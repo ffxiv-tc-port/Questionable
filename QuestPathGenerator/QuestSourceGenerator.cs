@@ -29,6 +29,14 @@ public class QuestSourceGenerator : ISourceGenerator
         DiagnosticSeverity.Error,
         true);
 
+    // Warning 而非 Error：上游 v2 檔混進來時建置照樣成功，只是不出貨並留下看得到的訊息。
+    private static readonly DiagnosticDescriptor UnrecognizedSchema = new("QSG0002",
+        "Route file skipped: unrecognized $schema",
+        "Route file {0} was skipped: $schema is '{1}', expected quest-v1",
+        nameof(QuestSourceGenerator),
+        DiagnosticSeverity.Warning,
+        true);
+
     public void Initialize(GeneratorInitializationContext context)
     {
         // No initialization required for this generator.
@@ -49,8 +57,11 @@ public class QuestSourceGenerator : ISourceGenerator
         var jsonSchemaFiles = Utils.RegisterSchemas(context);
 
         List<(ElementId, QuestRoot)> quests = [];
+        // 採集專案也掛 quest-v1.json：那裡的不明格式交給採集產生器報，避免同一檔報兩次。
+        bool isGatheringProject =
+            context.AdditionalFiles.Any(x => Path.GetFileName(x.Path) == "gatheringlocation-v1.json");
         foreach (var (id, node) in Utils.GetAdditionalFiles(context, jsonSchemaFiles, questSchema, InvalidJson,
-                     ElementId.FromString))
+                     ElementId.FromString, isGatheringProject ? null : UnrecognizedSchema))
         {
             var quest = node.Deserialize<QuestRoot>()!;
             if (quest.Disabled)

@@ -25,6 +25,13 @@ public class GatheringSourceGenerator : ISourceGenerator
         DiagnosticSeverity.Error,
         true);
 
+    private static readonly DiagnosticDescriptor UnrecognizedSchema = new("GPG0002",
+        "Gathering file skipped: unrecognized $schema",
+        "Gathering file {0} was skipped: $schema is '{1}', expected gatheringlocation-v1",
+        nameof(GatheringSourceGenerator),
+        DiagnosticSeverity.Warning,
+        true);
+
     public void Initialize(GeneratorInitializationContext context)
     {
         // No initialization required for this generator.
@@ -46,7 +53,7 @@ public class GatheringSourceGenerator : ISourceGenerator
 
         List<(ushort, GatheringRoot)> gatheringLocations = [];
         foreach (var (id, node) in Utils.GetAdditionalFiles(context, jsonSchemaFiles, gatheringSchema, InvalidJson,
-                     ushort.Parse))
+                     ushort.Parse, UnrecognizedSchema))
         {
             var gatheringLocation = node.Deserialize<GatheringRoot>()!;
             gatheringLocations.Add((id, gatheringLocation));
