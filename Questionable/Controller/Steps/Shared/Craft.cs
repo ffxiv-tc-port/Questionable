@@ -114,7 +114,7 @@ internal static class Craft
                         recipeLookup.Value.LTW.RowId,
                         recipeLookup.Value.WVR.RowId,
                         recipeLookup.Value.ALC.RowId,
-                        recipeLookup.Value.WVR.RowId
+                        recipeLookup.Value.CUL.RowId
                     }
                     .FirstOrDefault(x => x != 0);
             }
