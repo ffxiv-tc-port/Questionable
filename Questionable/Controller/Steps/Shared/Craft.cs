@@ -1,5 +1,6 @@
 ﻿using Dalamud.Plugin.Services;
 using ECommons.ExcelServices;
+using ECommons.LanguageHelpers;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
@@ -58,12 +59,11 @@ internal static class Craft
         QuestFunctions questFunctions,
         ArtisanIpc artisanIpc,
         ILogger<DoCraft> logger,
-        QuestController questController,
-        IChatGui chatGui) : TaskExecutor<CraftTask>
+        QuestController questController) : TaskExecutor<CraftTask>
     {
         private const long CraftingPollMilliseconds = 500;
 
-        private readonly HqCraftShortfallWatch _hqShortfallWatch = new();
+        private CraftStallWatch? _stallWatch;
         private bool _lastIsCrafting;
         private long _nextCraftingPollAt = long.MinValue;
         private EItemQuality _itemQuality = EItemQuality.Any;
@@ -133,6 +133,7 @@ internal static class Craft
                 throw new TaskException($"Failed to start Artisan craft for recipe {recipeId}");
             }
 
+            _stallWatch = new(Environment.TickCount64);
             return true;
         }
 
@@ -178,35 +179,50 @@ internal static class Craft
                 return ETaskResult.TaskComplete;
             }
 
-            bool requiresHq = _itemQuality == EItemQuality.HQ;
             long now = Environment.TickCount64;
-            // 提示監看要等 Artisan 停下滿數秒才判，每 0.5 秒問一次 IPC 就夠，不必每幀問。
-            if (requiresHq && now >= _nextCraftingPollAt)
+            // 出口監看要等 Artisan 停下滿數秒才判，每 0.5 秒問一次 IPC 就夠，不必每幀問。
+            if (now >= _nextCraftingPollAt)
             {
                 _nextCraftingPollAt = now + CraftingPollMilliseconds;
                 _lastIsCrafting = artisanIpc.IsCrafting();
             }
 
-            if (_hqShortfallWatch.Update(requiresHq, requiresHq && _lastIsCrafting, currentCount,
-                    Task.ItemCount, now))
+            _stallWatch ??= new(now);
+            return _stallWatch.Update(_lastIsCrafting, currentCount, Task.ItemCount, now) switch
             {
-                NotifyHqShortfall(currentCount);
-            }
-
-            return ETaskResult.StillRunning;
+                CraftStallWatch.EResult.NeverStarted => throw new ManualActionRequiredException(
+                    $"Artisan did not start crafting item {Task.ItemId} for quest {Task.Quest.Id} within {CraftStallWatch.NeverStartedMilliseconds / 1000}s",
+                    "Artisan did not start crafting ?? within ?? seconds. Automatic questing has been stopped; check Artisan's messages or craft it yourself, then press Start again.".Loc(
+                        GetItemName(), CraftStallWatch.NeverStartedMilliseconds / 1000)),
+                CraftStallWatch.EResult.StoppedShort => throw CreateStoppedShortException(currentCount),
+                _ => ETaskResult.StillRunning,
+            };
         }
 
-        private unsafe void NotifyHqShortfall(int hqOwned)
+        private unsafe ManualActionRequiredException CreateStoppedShortException(int owned)
         {
+            string itemName = GetItemName();
+            if (_itemQuality != EItemQuality.HQ)
+            {
+                return new ManualActionRequiredException(
+                    $"Artisan stopped with {owned}/{Task.ItemCount}x {Task.ItemId} ({_itemQuality}) for quest {Task.Quest.Id}",
+                    "Artisan stopped but there are only ?? of the ?? ?? needed. Automatic questing has been stopped; craft the rest yourself, then press Start again.".Loc(
+                        owned, Task.ItemCount, itemName));
+            }
+
             int nqOwned = InventoryManager.Instance()->GetInventoryItemCount(Task.ItemId, false, false);
-            string itemName = dataManager.GetExcelSheet<Item>().GetRowOrDefault(Task.ItemId)?.Name.ToString() ??
-                              Task.ItemId.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            logger.LogInformation(
-                "HQ craft shortfall after Artisan stopped: quest {QuestId} ({QuestName}), item {ItemId} ({ItemName}), HQ {HqOwned}/{Required}, NQ {NqOwned}",
-                Task.Quest.Id, Task.Quest.Info.Name, Task.ItemId, itemName, hqOwned, Task.ItemCount, nqOwned);
-            chatGui.Print(
-                $"這一步要交高品質成品（{itemName} ×{Task.ItemCount}），目前高品質 {hqOwned}、一般品質 {nqOwned}，Artisan 已停止——請手動補做高品質或停止任務。",
-                CommandHandler.MessageTag, CommandHandler.TagColor);
+            return new ManualActionRequiredException(
+                $"Artisan stopped with HQ {owned}/{Task.ItemCount}, NQ {nqOwned} of item {Task.ItemId} for quest {Task.Quest.Id}",
+                "This step needs high-quality ?? x??; you have ?? HQ and ?? NQ and Artisan has stopped. Automatic questing has been stopped; craft the rest in high quality yourself, then press Start again.".Loc(
+                    itemName, Task.ItemCount, owned, nqOwned));
+        }
+
+        private string GetItemName()
+        {
+            string? name = dataManager.GetExcelSheet<Item>().GetRowOrDefault(Task.ItemId)?.Name.ToString();
+            return string.IsNullOrEmpty(name)
+                ? Task.ItemId.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                : name;
         }
 
         private EItemQuality GetItemQuality()
