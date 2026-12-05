@@ -1305,44 +1305,6 @@ internal sealed class QuestController : MiniTaskController<QuestController>
         return true;
     }
 
-    internal void AbandonQuest(QuestId questId)
-    {
-        _logger.LogInformation($"AbandonQuest: {questId}");
-        _logger.LogWarning("Abandoning a quest via direct command is not available on this Dalamud API level; use the in-game journal to abandon it manually.");
-    }
-
-    internal void AbandonQuest(string questId)
-    {
-        try
-        {
-            ushort parsedQuestId = ushort.Parse(questId, CultureInfo.InvariantCulture);
-            if (_questFunctions.GetQuestProgressInfo(new QuestId(parsedQuestId)) != null)
-            {
-                AbandonQuest(new QuestId(parsedQuestId));
-            }
-            else
-            {
-                _logger.LogWarning("AbandonQuest failed: could not find quest ID");
-            }
-        }
-        catch(Exception e)
-        {
-            _logger.LogWarning($"AbandonQuest failed: {e}");
-        }
-    }
-
-    internal void AbandonQuest()
-    {
-        if (CurrentQuest != null && _questFunctions.GetQuestProgressInfo(CurrentQuest.Quest.Id) != null)
-        {
-            AbandonQuest((QuestId)CurrentQuest.Quest.Id);
-        }
-        else
-        {
-            _logger.LogWarning("AbandonQuest failed: could not find quest ID");
-        }
-    }
-
     private void ClearTasksInternal()
     {
         //_logger.LogDebug("Clearing task (internally)");
@@ -1398,7 +1360,7 @@ internal sealed class QuestController : MiniTaskController<QuestController>
         {
             // 要在清空工作佇列之前判：清掉之後就不知道 Lifestream 是不是在替我們跑。
             bool lifestreamInFlight = _taskQueue.CurrentTaskExecutor is
-                Steps.Common.WaitLifestream.Executor or AethernetShortcut.UseAethernetShortcut { LifestreamRequested: true };
+                AethernetShortcut.UseAethernetShortcut { LifestreamRequested: true };
             ClearTasksInternal();
 
             // Questionable 發起的乙太之光傳送一起停（跨插件 IPC，出鎖再打；Lifestream 不忙就不碰它）。

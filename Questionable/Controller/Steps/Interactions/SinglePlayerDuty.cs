@@ -116,7 +116,7 @@ internal static class SinglePlayerDuty
                 }
                 else
                 {
-                    yield return new EnableAi(tId == SpecialTerritories.Naadam);
+                    yield return new EnableAi();
                 }
 
                 yield return new WaitSinglePlayerDuty(cfcId);

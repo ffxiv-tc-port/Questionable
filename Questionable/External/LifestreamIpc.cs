@@ -25,8 +25,8 @@ internal sealed class LifestreamIpc(IDalamudPluginInterface pluginInterface, ILo
 
     /// <summary>
     /// Whether Lifestream is currently teleporting. Reports "not busy" when Lifestream cannot be
-    /// reached: this is read every frame by <c>WaitLifestream</c>, and answering "busy" would leave
-    /// that task StillRunning forever, hanging the quest queue on a plugin that is not responding.
+    /// reached: this is read every frame while an aethernet shortcut waits to arrive, and answering
+    /// "busy" would keep that wait from ever noticing that Lifestream has given up.
     /// </summary>
     public bool IsBusy
     {
