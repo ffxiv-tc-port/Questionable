@@ -1,5 +1,6 @@
 ﻿using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Plugin.Services;
+using ECommons.LanguageHelpers;
 using Microsoft.Extensions.Logging;
 using Questionable.Controller.Steps.Common;
 using Questionable.Data;
@@ -75,11 +76,23 @@ internal static class AethernetShortcut
         TerritoryData territoryData,
         LifestreamIpc lifestreamIpc,
         MovementController movementController,
-        ICondition condition) : TaskExecutor<Task>
+        ICondition condition,
+        IDataManager dataManager) : TaskExecutor<Task>
     {
+        /// <summary>Lifestream 回 false（忙、找不到目的地）時隔 2 秒再請，最多請這麼多次。</summary>
+        internal const int MaxTeleportRequests = 5;
+
+        /// <summary>Lifestream 已不忙、人卻沒到，持續這麼久就當它放棄了（它放棄時只在聊天欄報錯、IPC 仍回 true）。</summary>
+        internal const long LifestreamIdleGraceMilliseconds = 10_000;
+
+        /// <summary>Lifestream 一直忙卻沒送到時的總上限。</summary>
+        internal const long ArrivalLimitMilliseconds = 120_000;
+
         private DateTime _continueAt = DateTime.MinValue;
         private bool _moving;
         private bool _teleported;
+        private int _teleportRequests;
+        private PluginHandoffWatch? _arrivalWatch;
         private bool _triedMounting;
         private EAetheryteLocation? _fallbackAetheryte;
         private DateTime _fallbackTeleportStartedAt = DateTime.MaxValue;
@@ -276,8 +289,57 @@ internal static class AethernetShortcut
         private void DoTeleport()
         {
             logger.LogInformation("Using lifestream to teleport to {Destination}", Task.To);
-            lifestreamIpc.Teleport(Task.To);
-            _teleported = true;
+            _teleportRequests++;
+            if (lifestreamIpc.Teleport(Task.To))
+            {
+                _teleported = true;
+                _arrivalWatch = new(Environment.TickCount64, LifestreamIdleGraceMilliseconds, ArrivalLimitMilliseconds);
+                return;
+            }
+
+            if (_teleportRequests >= MaxTeleportRequests)
+            {
+                throw new ManualActionRequiredException(
+                    $"Lifestream rejected the aethernet teleport to {Task.To} {_teleportRequests} times",
+                    "Lifestream did not accept the aethernet teleport to ?? (tried ?? times). Automatic questing has been stopped; use the aethernet yourself, then press Start again.".Loc(
+                        GetAethernetName(Task.To), _teleportRequests));
+            }
+
+            logger.LogInformation("Lifestream did not accept the teleport to {Destination}, retrying ({Attempt}/{Max})",
+                Task.To, _teleportRequests, MaxTeleportRequests);
+            _continueAt = DateTime.Now.AddSeconds(2);
+        }
+
+        private string GetAethernetName(EAetheryteLocation location)
+        {
+            Lumina.Excel.Sheets.Aetheryte? row = dataManager.GetExcelSheet<Lumina.Excel.Sheets.Aetheryte>()
+                .GetRowOrDefault((uint)location);
+            string? name = row?.AethernetName.ValueNullable?.Name.ToString();
+            if (string.IsNullOrEmpty(name))
+            {
+                name = row?.PlaceName.ValueNullable?.Name.ToString();
+            }
+
+            return string.IsNullOrEmpty(name) ? location.ToString() : name;
+        }
+
+        private ETaskResult WaitForArrival()
+        {
+            bool inTransition = condition[ConditionFlag.BetweenAreas] || condition[ConditionFlag.BetweenAreas51];
+            long now = Environment.TickCount64;
+            _arrivalWatch ??= new(now, LifestreamIdleGraceMilliseconds, ArrivalLimitMilliseconds);
+            return _arrivalWatch.Update(!lifestreamIpc.IsBusy, inTransition, now) switch
+            {
+                PluginHandoffWatch.EResult.IdleTooLong => throw new ManualActionRequiredException(
+                    $"Lifestream is no longer busy but we did not arrive at {Task.To}",
+                    "Lifestream finished but you did not arrive at ??. Automatic questing has been stopped; use the aethernet yourself, then press Start again.".Loc(
+                        GetAethernetName(Task.To))),
+                PluginHandoffWatch.EResult.OverallLimit => throw new ManualActionRequiredException(
+                    $"Did not arrive at {Task.To} within {ArrivalLimitMilliseconds / 1000}s of asking Lifestream",
+                    "Did not arrive at ?? within ?? seconds of asking Lifestream to teleport. Automatic questing has been stopped; check Lifestream, then press Start again.".Loc(
+                        GetAethernetName(Task.To), ArrivalLimitMilliseconds / 1000)),
+                _ => ETaskResult.StillRunning,
+            };
         }
 
         public override ETaskResult Update()
@@ -342,14 +404,14 @@ internal static class AethernetShortcut
             {
                 if (aetheryteData.CalculateAirshipLandingDistance(position.Value, clientState.TerritoryType, Task.To) > 5)
                 {
-                    return ETaskResult.StillRunning;
+                    return WaitForArrival();
                 }
             }
             else if (aetheryteData.IsCityAetheryte(Task.To) || aetheryteData.IsGoldSaucerAetheryte(Task.To))
             {
                 if (aetheryteData.CalculateDistance(position.Value, clientState.TerritoryType, Task.To) > 20)
                 {
-                    return ETaskResult.StillRunning;
+                    return WaitForArrival();
                 }
             }
             else
@@ -357,7 +419,7 @@ internal static class AethernetShortcut
                 // some overworld location (e.g. 'Tesselation (Lakeland)' would end up here
                 if (clientState.TerritoryType != aetheryteData.TerritoryIds[Task.To])
                 {
-                    return ETaskResult.StillRunning;
+                    return WaitForArrival();
                 }
             }
 
