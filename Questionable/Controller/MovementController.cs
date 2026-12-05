@@ -608,6 +608,19 @@ internal sealed class MovementController
 
         _pathfindTask = null;
         _pathfindingSnapshot = false;
+        ReleaseMovementStartedSentinel();
+    }
+
+    /// <summary>
+    /// 沒有自己的目的地了，就把尋路中的哨兵（<see cref="DateTime.MaxValue"/>）換回現在；
+    /// 留著會讓 CombatController／MoveExecutor 永遠以為還在等尋路。有目的地（降落後重試）時哨兵要留著。
+    /// </summary>
+    private void ReleaseMovementStartedSentinel()
+    {
+        if (Destination == null && MovementStartedAt == DateTime.MaxValue)
+        {
+            MovementStartedAt = DateTime.Now;
+        }
     }
 
     /// <summary>水平距離還沒進到 <see cref="DestinationData.StopDistance"/>、但人已經站在目標物件的互動範圍內
@@ -861,6 +874,7 @@ internal sealed class MovementController
 
         ResetPathfinding();
         Destination = null;
+        ReleaseMovementStartedSentinel();
 
         // 我們已經決定停下來了 ⇒ 快照當場歸零，不必等下一幀重新取樣。
         _pathRunningSnapshot = false;
