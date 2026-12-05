@@ -51,6 +51,7 @@ internal sealed class CombatController : IDisposable
     private ulong? _lastTargetId;
     private List<byte>? _previousQuestVariables;
     private bool _wasInCombat;
+    private bool _unhandledFightNoticeShown;
 
     // 無參數 /lsync 是切換：送出後等狀態改變（或逾時）才准再送，每場 FATE 戰鬥最多送 MaxLevelSyncAttempts 次。
     private static readonly TimeSpan LevelSyncResponseTimeout = TimeSpan.FromSeconds(5);
@@ -85,6 +86,23 @@ internal sealed class CombatController : IDisposable
     }
 
     public bool IsRunning => _currentFight != null;
+
+    /// <summary>
+    /// 「沒有戰鬥模組接手」的提示這一輪自動任務還沒說過就回 <see langword="true"/> 並記下；
+    /// <see cref="ResetUnhandledFightNotice"/> 由 QuestController 停止時呼叫。只在框架執行緒用。
+    /// </summary>
+    public bool TryClaimUnhandledFightNotice()
+    {
+        if (_unhandledFightNoticeShown)
+        {
+            return false;
+        }
+
+        _unhandledFightNoticeShown = true;
+        return true;
+    }
+
+    public void ResetUnhandledFightNotice() => _unhandledFightNoticeShown = false;
 
     public void Dispose()
     {

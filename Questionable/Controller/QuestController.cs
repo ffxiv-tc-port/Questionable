@@ -1389,6 +1389,7 @@ internal sealed class QuestController : MiniTaskController<QuestController>
     {
         ResetAutoRetryState();
         _autoWaitingForNextQuest = false;
+        _combatController.ResetUnhandledFightNotice();
         _highlightObject.SetHighlight([]);
         using IDisposable? scope = _logger.BeginScope($"Stop/{label}");
         if (IsRunning || AutomationType != EAutomationType.Manual)
