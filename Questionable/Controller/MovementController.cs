@@ -43,6 +43,7 @@ internal sealed class MovementController
     IChatGui chatGui,
     IServiceProvider serviceProvider,
     Configuration configuration,
+    IFramework framework,
     ILogger<MovementController> logger) : IDisposable
 {
     public ICommandManager CommandManager { get; } = commandManager;
@@ -191,6 +192,20 @@ internal sealed class MovementController
 
     public void Dispose()
     {
+        // 遊戲關閉中或不在框架執行緒時只取消自己的尋路（純受管理狀態）：Stop 會打 vnavmesh、讀原生的
+        // 自動前進狀態、送聊天指令，那時原生狀態不保證有效（同 QuestController 卸載的守衛）。
+        if (framework.IsFrameworkUnloading || !framework.IsInFrameworkUpdateThread)
+        {
+            if (Destination != null)
+            {
+                logger.LogWarning("Unloading while moving (game closing: {GameClosing}); not stopping the vnavmesh path",
+                    framework.IsFrameworkUnloading);
+            }
+
+            ResetPathfinding();
+            return;
+        }
+
         // 卸載不是使用者對 vnavmesh 的操作：沒有自己發起的移動（Destination）就不打 Path.Stop，免得停掉別的插件的路徑。
         StopOwn();
     }

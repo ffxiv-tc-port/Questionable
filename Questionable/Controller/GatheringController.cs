@@ -52,8 +52,10 @@ internal sealed unsafe class GatheringController
 
     private readonly ICondition _condition = condition;
     private readonly GameFunctions _gameFunctions = gameFunctions;
+    [SuppressMessage("Usage", "CA2213", Justification = "DI 容器持有的 singleton，由 ServiceProvider 處置")]
     private readonly GatheringPointRegistry _gatheringPointRegistry = gatheringPointRegistry;
     private readonly ILogger<GatheringController> _logger = logger;
+    [SuppressMessage("Usage", "CA2213", Justification = "DI 容器持有的 singleton，由 ServiceProvider 處置")]
     private readonly MovementController _movementController = movementController;
     // 🔴 NavmeshIpc 是 DI 容器持有的 singleton（ServiceProvider 卸載時會處置它，順便把
     //    vnavmesh 移動租約交回去）。這裡**不可以**跟著處置：那會提早交回租約，並且讓同一個
@@ -137,13 +139,6 @@ internal sealed unsafe class GatheringController
     {
         _currentRequest = null;
         _taskQueue.Reset();
-    }
-
-    public override void Dispose()
-    {
-        base.Dispose();
-        _movementController.Dispose();
-        _gatheringPointRegistry.Dispose();
     }
 
     private void GoToNextNode()
