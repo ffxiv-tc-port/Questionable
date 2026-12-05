@@ -138,14 +138,14 @@ internal static class AethernetShortcut
                     Task.SkipConditions.QuestsCompleted.All(questFunctions.IsQuestComplete))
                 {
                     logger.LogInformation("Skipping aethernet shortcut, all prequisite quests are complete");
-                    return true;
+                    return false;
                 }
 
                 if (Task.SkipConditions.QuestsAccepted.Count > 0 &&
                     Task.SkipConditions.QuestsAccepted.All(questFunctions.IsQuestAccepted))
                 {
                     logger.LogInformation("Skipping aethernet shortcut, all prequisite quests are accepted");
-                    return true;
+                    return false;
                 }
 
                 if (Task.SkipConditions.AetheryteLocked != null &&
