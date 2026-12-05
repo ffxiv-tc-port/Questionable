@@ -14,6 +14,9 @@ internal sealed class BossModModule
     private readonly Configuration _configuration = configuration;
     private readonly ILogger<BossModModule> _logger = logger;
 
+    /// <summary>自己設過 BMR 預設、還沒清掉；卸載時只在這種情況才打 ClearPreset（跟 BMR 同批卸載時對方可能已經不在）。</summary>
+    private bool _presetSet;
+
     public bool CanHandleFight(CombatController.CombatData combatData)
     {
         if (_configuration.General.CombatModule != Configuration.ECombatModule.BossMod)
@@ -32,6 +35,7 @@ internal sealed class BossModModule
         // combat is *not* being handled.
         if (_bossModIpc.SetPreset(BossModIpc.EPreset.Overworld))
         {
+            _presetSet = true;
             return true;
         }
 
@@ -41,6 +45,7 @@ internal sealed class BossModModule
 
     public bool Stop()
     {
+        _presetSet = false;
         if (_bossModIpc.ClearPreset())
         {
             return true;
@@ -61,6 +66,9 @@ internal sealed class BossModModule
 
     public void Dispose()
     {
-        Stop();
+        if (_presetSet)
+        {
+            Stop();
+        }
     }
 }
