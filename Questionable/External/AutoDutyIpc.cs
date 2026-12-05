@@ -130,7 +130,11 @@ internal sealed class AutoDutyIpc
     /// 模式與 Unsynced 走 AutoDuty 的暫時覆寫層（不寫進存檔、AutoDuty 停止時自己還原）；
     /// 覆寫端點不存在或拒收時才退回 <c>SetConfig</c>，那條路會改掉使用者存檔裡的 AutoDuty 設定。
     /// </summary>
-    public void StartInstance(uint cfcId, DutyMode dutyMode)
+    /// <returns>
+    /// <c>false</c>＝在框架執行緒上呼叫、<c>Run</c> 回來時 AutoDuty 仍是停止狀態（它沒有開跑）；
+    /// 不在框架執行緒時 <c>Run</c> 只是排進它的佇列、此刻判不了，回 <c>true</c>。
+    /// </returns>
+    public bool StartInstance(uint cfcId, DutyMode dutyMode)
     {
         if (!_territoryData.TryGetContentFinderCondition(cfcId, out TerritoryData.ContentFinderConditionData? cfcData))
         {
@@ -169,6 +173,8 @@ internal sealed class AutoDutyIpc
                 PopConfigOverridesIfNotStarted(runReturned);
             }
         }
+
+        return !_framework.IsInFrameworkUpdateThread || !IsStopped();
     }
 
     private bool TryPushConfigOverrides(string unsynced, string dutyModeName)

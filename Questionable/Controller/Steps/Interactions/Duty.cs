@@ -1,5 +1,6 @@
 ﻿using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Plugin.Services;
+using ECommons.LanguageHelpers;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using Questionable.Controller.Steps.Common;
 using Questionable.Controller.Steps.Shared;
@@ -68,9 +69,18 @@ internal static class Duty
         AutoDutyIpc autoDutyIpc,
         TerritoryData territoryData,
         IClientState clientState,
+        ICondition condition,
         IChatGui chatGui,
         SendNotification.Executor sendNotificationExecutor) : TaskExecutor<StartAutoDutyTask>, IStoppableTaskExecutor
     {
+        /// <summary>AutoDuty 停下來而人還沒進副本，持續這麼久就當它放棄了。</summary>
+        internal const long StoppedGraceMilliseconds = 10_000;
+
+        /// <summary>AutoDuty 停在別的階段時「停下」這條出口觸發不了，靠這個總上限收尾。</summary>
+        internal const long OverallLimitMilliseconds = 20 * 60_000;
+
+        private PluginHandoffWatch? _handoffWatch;
+
         public override ETaskResult Update()
         {
             if (!territoryData.TryGetContentFinderCondition(Task.ContentFinderConditionId,
@@ -79,9 +89,26 @@ internal static class Duty
                 throw new TaskException("Failed to get territory ID for content finder condition");
             }
 
-            return clientState.TerritoryType == cfcData.TerritoryId
-                ? ETaskResult.TaskComplete
-                : ETaskResult.StillRunning;
+            if (clientState.TerritoryType == cfcData.TerritoryId)
+            {
+                return ETaskResult.TaskComplete;
+            }
+
+            bool inTransition = condition[ConditionFlag.InDutyQueue] || condition[ConditionFlag.BetweenAreas] ||
+                                condition[ConditionFlag.BetweenAreas51];
+            long now = Environment.TickCount64;
+            _handoffWatch ??= new(now, StoppedGraceMilliseconds, OverallLimitMilliseconds);
+            return _handoffWatch.Update(autoDutyIpc.IsStopped(), inTransition, now) switch
+            {
+                PluginHandoffWatch.EResult.IdleTooLong => throw new ManualActionRequiredException(
+                    $"AutoDuty stopped before entering {cfcData.Name}",
+                    "AutoDuty stopped before entering ??. Automatic questing has been stopped; run the duty yourself or restart AutoDuty, then press Start again.".Loc(cfcData.Name)),
+                PluginHandoffWatch.EResult.OverallLimit => throw new ManualActionRequiredException(
+                    $"AutoDuty did not enter {cfcData.Name} within {OverallLimitMilliseconds / 60_000} minutes",
+                    "AutoDuty has not entered ?? after ?? minutes. Automatic questing has been stopped; check AutoDuty, then press Start again.".Loc(
+                        cfcData.Name, OverallLimitMilliseconds / 60_000)),
+                _ => ETaskResult.StillRunning,
+            };
         }
 
         public void StopNow()
@@ -129,7 +156,14 @@ internal static class Duty
                 }
             }
 
-            autoDutyIpc.StartInstance(Task.ContentFinderConditionId, Task.DutyMode);
+            if (!autoDutyIpc.StartInstance(Task.ContentFinderConditionId, Task.DutyMode))
+            {
+                throw new ManualActionRequiredException(
+                    $"AutoDuty did not start {cfcData.Name}",
+                    "AutoDuty did not start ??. Automatic questing has been stopped; check AutoDuty's messages, run the duty yourself or start AutoDuty manually, then press Start again.".Loc(cfcData.Name));
+            }
+
+            _handoffWatch = new(Environment.TickCount64, StoppedGraceMilliseconds, OverallLimitMilliseconds);
             return true;
         }
     }
