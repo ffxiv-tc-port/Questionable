@@ -228,10 +228,12 @@ internal sealed class QuestController : MiniTaskController<QuestController>
                 return;
             }
 
-            _logger.LogInformation("Setting automation type to {NewAutomationType} (previous: {OldAutomationType})",
+            LogOrDefer(LogLevel.Information,
+                "Setting automation type to {NewAutomationType} (previous: {OldAutomationType})",
                 value, _automationType);
             _automationType = value;
-            AutomationTypeChanged?.Invoke(this, value);
+            // 訂閱者會按視窗、寫記錄、打別的插件的 IPC ⇒ 持 _progressLock 時延到出鎖才發（PendingLog 的契約）。
+            RunOrDefer(() => AutomationTypeChanged?.Invoke(this, value));
         }
     }
 
