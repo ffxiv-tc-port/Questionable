@@ -281,12 +281,12 @@ internal abstract class MiniTaskController<T> : IDisposable
             }
 
             tasks.Add(Combat.Factory.CreateTask(null, -1, false, EEnemySpawnType.QuestInterruption, [], [], [], null));
-            tasks.Add(new WaitAtEnd.WaitDelay());
+            tasks.Add(new WaitAtEnd.WaitDelay { RedoOnInterrupt = false });
             _taskQueue.InterruptWith(tasks);
         }
         else
         {
-            _taskQueue.InterruptWith([new WaitAtEnd.WaitDelay()]);
+            _taskQueue.InterruptWith([new WaitAtEnd.WaitDelay { RedoOnInterrupt = false }]);
         }
 
         LogTasksAfterInterruption();
