@@ -1649,12 +1649,18 @@ internal sealed class QuestController : MiniTaskController<QuestController>
     /// <remarks>
     /// 只從框架執行緒、不持鎖的路徑呼叫。重試間隔 2、4、8、16、30 秒；
     /// 同一步驟連續第 <see cref="MaxAutoRetryCount"/>＋1 次失敗就當成需要人處理而停下。
+    /// 不在 Auto 模式時直接當成需要人處理而停下，有在跑才把 <paramref name="chatMessage"/> 印到聊天欄。
     /// </remarks>
-    public void RetryAfterRecoverableFailure(string label)
+    public void RetryAfterRecoverableFailure(string label, string chatMessage)
     {
         if (!_configuration.General.AutoMode || AutomationType != EAutomationType.Automatic)
         {
-            Stop(label);
+            if (IsRunning || AutomationType != EAutomationType.Manual)
+            {
+                _chatGui.PrintError(chatMessage, CommandHandler.MessageTag, CommandHandler.TagColor);
+            }
+
+            Stop(label, true);
             return;
         }
 

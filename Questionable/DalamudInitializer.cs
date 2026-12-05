@@ -3,6 +3,7 @@ using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using ECommons.LanguageHelpers;
 using Microsoft.Extensions.Logging;
 using Questionable.Controller;
 using Questionable.Controller.Utils;
@@ -129,7 +130,8 @@ internal sealed class DalamudInitializer : IDisposable
         }
         catch(MovementController.PathfindingFailedException)
         {
-            _questController.RetryAfterRecoverableFailure("Pathfinding failed");
+            _questController.RetryAfterRecoverableFailure("Pathfinding failed",
+                "vnavmesh could not find a path. Automatic questing has been stopped; move a bit closer yourself, then press Start again.".Loc());
         }
 
         // 🔴 排在最後、而且在所有鎖外面：AlliedSocietyQuestFunctions 是從 QuestController 持著
