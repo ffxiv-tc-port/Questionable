@@ -37,6 +37,21 @@ public class QuestSourceGenerator : ISourceGenerator
         DiagnosticSeverity.Warning,
         true);
 
+    // 先用 Warning：現況 0 筆，確認一陣子沒有誤報再考慮升成 Error。
+    private static readonly DiagnosticDescriptor DuplicateId = new("QSG0003",
+        "Duplicate quest id",
+        "Route file {0} has the same quest id as {1}; only one of them is used at runtime",
+        nameof(QuestSourceGenerator),
+        DiagnosticSeverity.Warning,
+        true);
+
+    private static readonly DiagnosticDescriptor MissingId = new("QSG0004",
+        "Route file skipped: no id prefix",
+        "Route file {0} was skipped: the file name has no '<id>_' prefix",
+        nameof(QuestSourceGenerator),
+        DiagnosticSeverity.Warning,
+        true);
+
     public void Initialize(GeneratorInitializationContext context)
     {
         // No initialization required for this generator.
@@ -61,7 +76,7 @@ public class QuestSourceGenerator : ISourceGenerator
         bool isGatheringProject =
             context.AdditionalFiles.Any(x => Path.GetFileName(x.Path) == "gatheringlocation-v1.json");
         foreach (var (id, node) in Utils.GetAdditionalFiles(context, jsonSchemaFiles, questSchema, InvalidJson,
-                     ElementId.FromString, isGatheringProject ? null : UnrecognizedSchema))
+                     ElementId.FromString, isGatheringProject ? null : UnrecognizedSchema, DuplicateId, MissingId))
         {
             var quest = node.Deserialize<QuestRoot>()!;
             if (quest.Disabled)

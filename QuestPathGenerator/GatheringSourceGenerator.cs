@@ -32,6 +32,21 @@ public class GatheringSourceGenerator : ISourceGenerator
         DiagnosticSeverity.Warning,
         true);
 
+    // 先用 Warning：現況 0 筆，確認一陣子沒有誤報再考慮升成 Error。
+    private static readonly DiagnosticDescriptor DuplicateId = new("GPG0003",
+        "Duplicate gathering location id",
+        "Gathering file {0} has the same id as {1}; only one of them is used at runtime",
+        nameof(GatheringSourceGenerator),
+        DiagnosticSeverity.Warning,
+        true);
+
+    private static readonly DiagnosticDescriptor MissingId = new("GPG0004",
+        "Gathering file skipped: no id prefix",
+        "Gathering file {0} was skipped: the file name has no '<id>_' prefix",
+        nameof(GatheringSourceGenerator),
+        DiagnosticSeverity.Warning,
+        true);
+
     public void Initialize(GeneratorInitializationContext context)
     {
         // No initialization required for this generator.
@@ -53,7 +68,7 @@ public class GatheringSourceGenerator : ISourceGenerator
 
         List<(ushort, GatheringRoot)> gatheringLocations = [];
         foreach (var (id, node) in Utils.GetAdditionalFiles(context, jsonSchemaFiles, gatheringSchema, InvalidJson,
-                     ushort.Parse, UnrecognizedSchema))
+                     ushort.Parse, UnrecognizedSchema, DuplicateId, MissingId))
         {
             var gatheringLocation = node.Deserialize<GatheringRoot>()!;
             gatheringLocations.Add((id, gatheringLocation));
