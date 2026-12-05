@@ -314,7 +314,11 @@ internal sealed class NavmeshIpc(IDalamudPluginInterface pluginInterface, ILogge
     /// <see cref="TryRenew"/> 裡，免得方法入口每幀就配一個。
     /// 🔴 Questionable 一趟任務可以跑好幾個小時，而租期上限是 5 分鐘 ⇒ 續約非跑到不可。
     /// </remarks>
-    public void UpdateLease()
+    /// <param name="ownsMovement">
+    /// 目前這段移動是 Questionable 自己發起的（MovementController 有目的地）。vnavmesh 的
+    /// IsPathRunning 是全域狀態，別的插件在跑路時不可以替我們延長押住的時間。
+    /// </param>
+    public void UpdateLease(bool ownsMovement)
     {
         Guid lease;
         bool renewDue;
@@ -327,7 +331,7 @@ internal sealed class NavmeshIpc(IDalamudPluginInterface pluginInterface, ILogge
         }
 
         // 🔴 IsPathRunning 會走 IPC ⇒ 在鎖外呼叫。
-        bool running = IsPathRunning;
+        bool running = ownsMovement && IsPathRunning;
         long now = Environment.TickCount64;
         bool idle;
         lock (_leaseGate)

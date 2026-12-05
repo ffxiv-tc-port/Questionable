@@ -113,7 +113,7 @@ internal sealed class DalamudInitializer : IDisposable
         // 🔴 放在最前面：vnavmesh 移動租約的續約與逾時交回都靠這一行，而下面任何一支
         //    Update() 擲例外都會讓它之後的程式碼當幀不執行。漏續約的失效形式是「跑到一半
         //    vnavmesh 的路徑容許值忽然跳回別人的值」，而且全程零訊息。
-        _navmeshIpc.UpdateLease();
+        _navmeshIpc.UpdateLease(_movementController.Destination != null);
 
         // 🔴 必須留在 _questController.Update() 之前：那一支會持著 _progressLock 判斷
         //    「還在不在尋路／移動」，現讀 vnavmesh 的 IPC 等於在我們每幀都會拿的鎖裡面跑別的外掛的碼，
