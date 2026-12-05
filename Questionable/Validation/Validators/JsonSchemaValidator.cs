@@ -9,6 +9,10 @@ namespace Questionable.Validation.Validators;
 
 internal sealed class JsonSchemaValidator : IQuestValidator
 {
+    /// <remarks>
+    /// Reset／Enqueue 在重新載入的呼叫端執行緒上、Validate 在背景驗證工作上，兩邊不共用 QuestValidator 的
+    /// 執行閘門（那把只給背景工作取）⇒ 字典本身另用一把只包單次存取的鎖。
+    /// </remarks>
     private readonly Dictionary<ElementId, JsonNode> _questNodes = [];
     private JsonSchema? _questSchema;
 
@@ -35,7 +39,14 @@ internal sealed class JsonSchemaValidator : IQuestValidator
     {
         _questSchema ??= JsonSchema.FromStream(AssemblyQuestLoader.QuestSchema).AsTask().Result;
 
-        if (_questNodes.TryGetValue(quest.Id, out JsonNode? questNode))
+        JsonNode? questNode;
+        bool found;
+        lock (_questNodes)
+        {
+            found = _questNodes.TryGetValue(quest.Id, out questNode);
+        }
+
+        if (found && questNode != null)
         {
             EvaluationResults evaluationResult = _questSchema.Evaluate(questNode, new()
             {
@@ -59,11 +70,17 @@ internal sealed class JsonSchemaValidator : IQuestValidator
 
     public void Reset()
     {
-        _questNodes.Clear();
+        lock (_questNodes)
+        {
+            _questNodes.Clear();
+        }
     }
 
     public void Enqueue(ElementId elementId, JsonNode questNode)
     {
-        _questNodes[elementId] = questNode;
+        lock (_questNodes)
+        {
+            _questNodes[elementId] = questNode;
+        }
     }
 }
