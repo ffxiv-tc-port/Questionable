@@ -108,7 +108,7 @@ internal sealed unsafe class GatheringController
             return EStatus.Complete;
         }
 
-        if (_movementController.IsPathfinding || _movementController.IsPathfinding)
+        if (_movementController.IsPathfinding || _movementController.IsPathRunning)
         {
             return EStatus.Moving;
         }
