@@ -9,7 +9,6 @@ using Dalamud.Plugin.Services;
 using ECommons.LanguageHelpers;
 using Questionable.Controller;
 using System;
-using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 namespace Questionable.Windows.QuestComponents;
@@ -20,12 +19,10 @@ internal sealed class QuickAccessButtonsComponent
     QuestValidationWindow questValidationWindow,
     JournalProgressWindow journalProgressWindow,
     PriorityWindow priorityWindow,
-    Configuration configuration,
     ICommandManager commandManager,
     IDalamudPluginInterface pluginInterface)
 {
     private readonly ICommandManager _commandManager = commandManager;
-    private readonly Configuration _configuration = configuration;
     private readonly JournalProgressWindow _journalProgressWindow = journalProgressWindow;
     private readonly IDalamudPluginInterface _pluginInterface = pluginInterface;
     private readonly PriorityWindow _priorityWindow = priorityWindow;
@@ -43,11 +40,6 @@ internal sealed class QuickAccessButtonsComponent
         DrawReloadDataButton();
         ImGui.SameLine();
         DrawJournalProgressButton();
-        if (!_configuration.General.HideSponsorButton)
-        {
-            ImGui.SameLine();
-            DrawSponsorButton();
-        }
 
         if (_questRegistry.ValidationIssueCount > 0)
         {
@@ -111,23 +103,6 @@ internal sealed class QuickAccessButtonsComponent
         if (ImGui.IsItemHovered())
         {
             ImGui.SetTooltip("Journal Progress".Loc());
-        }
-    }
-
-    private static void DrawSponsorButton()
-    {
-        if (ImGuiComponents.IconButton(FontAwesomeIcon.Heart, null, null, ImGuiColors.DalamudRed))
-        {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = "https://github.com/sponsors/alydevs",
-                UseShellExecute = true
-            });
-        }
-
-        if (ImGui.IsItemHovered())
-        {
-            ImGui.SetTooltip("Sponsor QST development".Loc());
         }
     }
 

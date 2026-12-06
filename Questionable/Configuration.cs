@@ -68,6 +68,7 @@ internal sealed class Configuration : IPluginConfiguration
         /// 新欄位、預設開；關掉＝MoveTo 不排這個傳送，等玩家自己抵達。
         /// </summary>
         public bool AutoTeleportToOtherTerritory { get; set; } = true;
+        /// <summary>贊助按鈕已移除，不再有作用；保留欄位讓舊設定檔照常讀寫。</summary>
         public bool HideSponsorButton { get; set; }
         public bool DismissedReportWarning { get; set; }
         public bool ReportsDisabled { get; set; }
