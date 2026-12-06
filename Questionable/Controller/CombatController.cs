@@ -375,20 +375,38 @@ internal sealed class CombatController : IDisposable
             }
         }
 
-        return _objectTable.Select(x => new
+        IGameObject? player = _objectTable[0];
+        if (player == null)
+        {
+            return null;
+        }
+
+        // 戰鬥中每幀跑：手寫一趟取代 LINQ 排序。同優先度取較近、再平手取先列舉到的（與穩定排序同結果）。
+        Vector3 playerPosition = player.Position;
+        IGameObject? best = null;
+        int bestPriority = 0;
+        float bestDistance = float.MaxValue;
+        foreach (IGameObject gameObject in _objectTable)
+        {
+            int priority = GetKillPriorityValue(gameObject);
+            if (priority <= 0)
             {
-                GameObject = x,
-                GetKillPriority(x).Priority,
-                Distance = Vector3.Distance(x.Position, _objectTable[0]!.Position)
-            })
-            .Where(x => x.Priority > 0)
-            .OrderByDescending(x => x.Priority)
-            .ThenBy(x => x.Distance)
-            .Select(x => x.GameObject)
-            .FirstOrDefault();
+                continue;
+            }
+
+            float distance = Vector3.Distance(gameObject.Position, playerPosition);
+            if (priority > bestPriority || (priority == bestPriority && distance < bestDistance))
+            {
+                best = gameObject;
+                bestPriority = priority;
+                bestDistance = distance;
+            }
+        }
+
+        return best;
     }
 
-    public unsafe (int Priority, string Reason) GetKillPriority(IGameObject gameObject)
+    public (int Priority, string Reason) GetKillPriority(IGameObject gameObject)
     {
         (int? rawPriority, string reason) = GetRawKillPriority(gameObject);
         if (rawPriority == null)
@@ -396,30 +414,65 @@ internal sealed class CombatController : IDisposable
             return (0, reason);
         }
 
-        // priority is a value between 0 and 100 inclusive; we want to always kill enemies we have fight with on first
-        if (gameObject is IBattleNpc battleNpc && battleNpc.StatusFlags.HasFlag(StatusFlags.InCombat))
+        return GetEnmityBonus(gameObject) switch
         {
-            // stuff trying to kill us
-            if (gameObject.TargetObjectId == _objectTable[0]?.GameObjectId)
-            {
-                return (rawPriority.Value + 150, reason + "/Targeted");
-            }
+            EnmityBonus.Targeted => (rawPriority.Value + 150, reason + "/Targeted"),
+            EnmityBonus.Enmity => (rawPriority.Value + 125, reason + "/Enmity"),
+            _ => (rawPriority.Value, reason),
+        };
+    }
 
-            // stuff on our enmity list that's not necessarily targeting us
-            Hater haters = UIState.Instance()->Hater;
-            // HaterCount 是遊戲寫入的 int，Haters 是 FixedSizeArray32 —— 兩者無結構保證，夾到容量內。
-            int haterCount = Math.Min(haters.HaterCount, haters.Haters.Length);
-            for(int i = 0; i < haterCount; ++i)
+    /// <summary>與 <see cref="GetKillPriority"/> 同值，但不組原因字串（每幀找目標用）。</summary>
+    private int GetKillPriorityValue(IGameObject gameObject)
+    {
+        int? rawPriority = GetRawKillPriority(gameObject).Priority;
+        if (rawPriority == null)
+        {
+            return 0;
+        }
+
+        return GetEnmityBonus(gameObject) switch
+        {
+            EnmityBonus.Targeted => rawPriority.Value + 150,
+            EnmityBonus.Enmity => rawPriority.Value + 125,
+            _ => rawPriority.Value,
+        };
+    }
+
+    private enum EnmityBonus
+    {
+        None,
+        Targeted,
+        Enmity,
+    }
+
+    // priority is a value between 0 and 100 inclusive; we want to always kill enemies we have fight with on first
+    private unsafe EnmityBonus GetEnmityBonus(IGameObject gameObject)
+    {
+        if (gameObject is not IBattleNpc battleNpc || !battleNpc.StatusFlags.HasFlag(StatusFlags.InCombat))
+        {
+            return EnmityBonus.None;
+        }
+
+        // stuff trying to kill us
+        if (gameObject.TargetObjectId == _objectTable[0]?.GameObjectId)
+        {
+            return EnmityBonus.Targeted;
+        }
+
+        // stuff on our enmity list that's not necessarily targeting us；用 ref 讀，不整份複製仇恨表。
+        ref Hater haters = ref UIState.Instance()->Hater;
+        // HaterCount 是遊戲寫入的 int，Haters 是 FixedSizeArray32 —— 兩者無結構保證，夾到容量內。
+        int haterCount = Math.Min(haters.HaterCount, haters.Haters.Length);
+        for(int i = 0; i < haterCount; ++i)
+        {
+            if (haters.Haters[i].EntityId == gameObject.GameObjectId)
             {
-                HaterInfo hater = haters.Haters[i];
-                if (hater.EntityId == gameObject.GameObjectId)
-                {
-                    return (rawPriority.Value + 125, reason + "/Enmity");
-                }
+                return EnmityBonus.Enmity;
             }
         }
 
-        return (rawPriority.Value, reason);
+        return EnmityBonus.None;
     }
 
     private unsafe (int? Priority, string Reason) GetRawKillPriority(IGameObject gameObject)

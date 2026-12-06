@@ -64,6 +64,9 @@ internal sealed class MovementController
     private CancellationTokenSource? _cancellationTokenSource;
     private Task<List<Vector3>>? _pathfindTask;
 
+    /// <summary>單例；建構時不能注入（互相依賴），第一次用到才解析並留著，避免每幀解析。</summary>
+    private QuestController? _questController;
+
     /// <summary>
     /// 水平距離已經進到 <see cref="DestinationData.StopDistance"/> 以內、但垂直距離檢查一直不通過的
     /// 起算時間。<see langword="null"/> 代表目前不在這個狀態。見 <see cref="GiveUpOnVerticalAlignmentAfterGrace"/>。
@@ -312,7 +315,7 @@ internal sealed class MovementController
             }
         }
 
-        if (serviceProvider.GetRequiredService<QuestController>().IsQuestingStopped)
+        if ((_questController ??= serviceProvider.GetRequiredService<QuestController>()).IsQuestingStopped)
             return;
 
         if (Destination != null && IsPathRunning)

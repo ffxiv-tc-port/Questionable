@@ -202,7 +202,10 @@ internal sealed class Configuration : IPluginConfiguration
     {
         None,
         BossMod,
-        RotationSolverReborn
+        RotationSolverReborn,
+
+        /// <summary>存檔是數值：新成員只能加在最後。</summary>
+        WrathCombo,
     }
 
     public sealed class ElementIdNConverter : JsonConverter<ElementId>

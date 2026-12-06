@@ -81,6 +81,14 @@ internal sealed class PluginConfigComponent
                     new("https://github.com/FFXIV-CombatReborn/RotationSolverReborn"),
                     new(
                         "https://raw.githubusercontent.com/FFXIV-CombatReborn/CombatRebornRepo/main/pluginmaster.json"))
+            },
+            {
+                Configuration.ECombatModule.WrathCombo,
+                new("Wrath Combo",
+                    "WrathCombo",
+                    "Turns on Wrath Combo's auto-rotation for each quest fight; Questionable still picks the targets.".Loc(),
+                    new("https://github.com/PunishXIV/WrathCombo"),
+                    new(TcRepositoryUrl))
             }
         }.AsReadOnly();
     private readonly CombatController _combatController = combatController;
@@ -199,6 +207,8 @@ internal sealed class PluginConfigComponent
             {
                 allRequiredInstalled &=
                     DrawCombatPlugin(Configuration.ECombatModule.RotationSolverReborn, checklistPadding);
+                allRequiredInstalled &=
+                    DrawCombatPlugin(Configuration.ECombatModule.WrathCombo, checklistPadding);
             }
         }
 

@@ -35,6 +35,7 @@ internal sealed class GeneralConfigComponent : ConfigComponent
     private static readonly Dictionary<Configuration.ECombatModule, string> CombatModuleNames = new()
     {
         [Configuration.ECombatModule.None] = "None".Loc(),
+        [Configuration.ECombatModule.WrathCombo] = "Wrath Combo",
     };
 
     private static readonly Dictionary<Configuration.EGearsetUpdateSource, string> GearsetUpdateSourceNames = new()
