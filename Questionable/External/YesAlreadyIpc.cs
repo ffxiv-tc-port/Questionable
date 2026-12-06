@@ -11,7 +11,8 @@ using System;
 namespace Questionable.External;
 
 /// <summary>
-/// 在 Questionable 跑自動化的期間、以及人在任務戰鬥副本裡（不論有沒有在跑）請 YesAlready 讓開。
+/// 在 Questionable 跑自動化的期間（交給 AutoDuty 的一般副本除外）、以及人在任務戰鬥副本裡（不論有沒有在跑）請 YesAlready 讓開；
+/// 條件見 <see cref="YesAlreadyLeaseRule"/>。
 /// </summary>
 /// <remarks>
 /// 🔴🔴 <b>用具名租約的理由＝全域開關沒有主人。</b>
@@ -177,13 +178,13 @@ internal sealed class YesAlreadyIpc : IDisposable
         if (!ready)
             return;
 
-        // 任務戰鬥副本裡 InteractionUiController 不管自動化有沒有在跑都會答確認框（手動打也一樣），
-        // 條件要與它的 ShouldHandleUiInteractions 副本分支一致，否則兩邊在 PostSetup 同幀搶按。
         ushort territoryId = _clientState.TerritoryType;
-        bool hasActiveQuest = _territoryData.IsQuestBattleInstance(territoryId) ||
-                              ((_questController.IsRunning ||
-                                _questController.AutomationType != QuestController.EAutomationType.Manual) &&
-                               !_territoryData.IsDutyInstance(territoryId));
+        bool hasActiveQuest = YesAlreadyLeaseRule.ShouldHoldLease(
+            _territoryData.IsQuestBattleInstance(territoryId),
+            _territoryData.IsDutyInstance(territoryId),
+            _territoryData.IsFieldOperationInstance(territoryId),
+            _questController.IsRunning ||
+            _questController.AutomationType != QuestController.EAutomationType.Manual);
 
         if (_leaseSupported != false)
         {
@@ -197,7 +198,7 @@ internal sealed class YesAlreadyIpc : IDisposable
             }
             else
             {
-                ReleaseLease("Questionable 的自動化已結束，且不在任務戰鬥副本裡");
+                ReleaseLease("Questionable 的自動化已結束（或進了交給 AutoDuty 的副本），且不在任務戰鬥副本裡");
                 return;
             }
         }
@@ -342,5 +343,24 @@ internal sealed class YesAlreadyIpc : IDisposable
                 }
             }
         }
+    }
+}
+
+/// <summary>Questionable 這一幀要不要押著 YesAlready 的壓制租約。</summary>
+internal static class YesAlreadyLeaseRule
+{
+    /// <remarks>
+    /// 任務戰鬥副本：不管有沒有在跑都押（InteractionUiController 手動打也答確認框）。
+    /// 一般副本交給 AutoDuty，不押；開放式特殊副本（新月島等）裡任務對話由 Questionable 答，跑著就押。
+    /// </remarks>
+    public static bool ShouldHoldLease(bool isQuestBattleInstance, bool isDutyInstance, bool isFieldOperationInstance,
+        bool questionableActive)
+    {
+        if (isQuestBattleInstance)
+        {
+            return true;
+        }
+
+        return questionableActive && (!isDutyInstance || isFieldOperationInstance);
     }
 }

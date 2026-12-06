@@ -118,6 +118,15 @@ internal sealed class TerritoryData
         return _dutyTerritories.TryGetValue(territoryId, out uint contentType) && contentType == 7;
     }
 
+    /// <summary>
+    /// 開放式的特殊副本（優雷卡 26、天佑女王 29、蜃景幻界新月島 38）：AutoDuty 不代跑，
+    /// 裡面的任務步驟由 Questionable 自己走、自己答對話。
+    /// </summary>
+    public bool IsFieldOperationInstance(uint territoryId)
+    {
+        return _dutyTerritories.TryGetValue(territoryId, out uint contentType) && contentType is 26 or 29 or 38;
+    }
+
     public string? GetInstanceName(ushort instanceId)
     {
         return _instanceNames.GetValueOrDefault(instanceId);
