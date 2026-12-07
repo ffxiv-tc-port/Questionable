@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Text.Json;
 namespace Questionable.External;
 
 internal sealed class BossModIpc
@@ -55,6 +56,11 @@ internal sealed class BossModIpc
 
     /// <summary>經 BMR 的執行期覆寫端點設過值、還沒清掉；只是省掉不必要的 IPC，BMR 在本插件卸載時也會自己清。</summary>
     private volatile bool _hasTransientOverrides;
+
+    private readonly ICallGateSubscriber<string, string, string, string, bool> _addTransientStrategy =
+        pluginInterface.GetIpcSubscriber<string, string, string, string, bool>($"{PluginName}.Presets.AddTransientStrategy");
+    private readonly ICallGateSubscriber<string, string, string, bool> _clearTransientStrategy =
+        pluginInterface.GetIpcSubscriber<string, string, string, bool>($"{PluginName}.Presets.ClearTransientStrategy");
 
     private readonly ICallGateSubscriber<List<string>, bool, List<string>> _consoleConfig =
         pluginInterface.GetIpcSubscriber<List<string>, bool, List<string>>($"{PluginName}.Configuration");
@@ -161,6 +167,62 @@ internal sealed class BossModIpc
         }
 
         return false;
+    }
+
+    public static string GetPresetName(EPreset preset) => PresetDefinitions[preset].Name;
+
+    /// <returns><c>false</c>＝BMR 不接受（預設集或模組或軌道不存在）或連不到。</returns>
+    public bool TryAddTransientStrategy(string preset, string moduleType, string track, string value)
+    {
+        try
+        {
+            return _addTransientStrategy.InvokeFunc(preset, moduleType, track, value);
+        }
+        catch(IpcError e)
+        {
+            LogIpcFailure(e, "AddTransientStrategy");
+            return false;
+        }
+    }
+
+    public bool TryClearTransientStrategy(string preset, string moduleType, string track)
+    {
+        try
+        {
+            return _clearTransientStrategy.InvokeFunc(preset, moduleType, track);
+        }
+        catch(IpcError e)
+        {
+            LogIpcFailure(e, "ClearTransientStrategy");
+            return false;
+        }
+    }
+
+    /// <returns>null＝讀不到預設集（BMR 連不到、預設集不存在或內容解析不了）。</returns>
+    public bool? PresetHasModule(string preset, string moduleType)
+    {
+        try
+        {
+            string? json = _getPreset.InvokeFunc(preset);
+            if (json == null)
+            {
+                return null;
+            }
+
+            using JsonDocument document = JsonDocument.Parse(json);
+            return document.RootElement.TryGetProperty("Modules", out JsonElement modules) &&
+                   modules.ValueKind == JsonValueKind.Object &&
+                   modules.TryGetProperty(moduleType, out _);
+        }
+        catch(IpcError e)
+        {
+            LogIpcFailure(e, "PresetHasModule");
+            return null;
+        }
+        catch(JsonException)
+        {
+            return null;
+        }
     }
 
     // TODO this should use your actual rotation plugin, not always BossMod
