@@ -200,6 +200,7 @@ internal sealed class GeneralConfigComponent : ConfigComponent
         if (ImGui.IsItemHovered())
         {
             using (ImRaii.Tooltip())
+            using (ImRaii.TextWrapPos(ImGui.GetFontSize() * 35.0f))
             {
                 ImGui.Text("While gathering (custom deliveries and quest gathering steps), if the next gathering point is closer than this straight-line distance, Questionable walks there instead of mounting and flying.".Loc());
                 ImGui.Text("If you are already mounted, nothing changes. Set to 0 to always mount like before. Default 20 yalms.".Loc());
@@ -309,6 +310,7 @@ internal sealed class GeneralConfigComponent : ConfigComponent
             if (ImGui.IsItemHovered())
             {
                 using (ImRaii.Tooltip())
+                using (ImRaii.TextWrapPos(ImGui.GetFontSize() * 35.0f))
                 {
                     ImGui.Text("Questionable automatically picks up some optional quests (e.g. for aether currents, or the ARR alliance raids).".Loc());
                     ImGui.Text("If this setting is enabled, Questionable will continue with other quests, instead of waiting for manual completion of the duty.".Loc());
@@ -335,6 +337,7 @@ internal sealed class GeneralConfigComponent : ConfigComponent
             if (ImGui.IsItemHovered())
             {
                 using (ImRaii.Tooltip())
+                using (ImRaii.TextWrapPos(ImGui.GetFontSize() * 35.0f))
                 {
                     ImGui.Text("Ideally this should be set in the in-game Teleport settings, but is provided here for convenience.".Loc());
                 }
@@ -350,6 +353,7 @@ internal sealed class GeneralConfigComponent : ConfigComponent
             if (ImGui.IsItemHovered())
             {
                 using (ImRaii.Tooltip())
+                using (ImRaii.TextWrapPos(ImGui.GetFontSize() * 35.0f))
                 {
                     ImGui.Text("When the next quest step is in a different zone and the quest path has no teleport of its own, Questionable teleports to the unlocked aetheryte in that zone closest to the destination.".Loc());
                     ImGui.Text("When disabled, Questionable waits until you travel there yourself.".Loc());
@@ -373,6 +377,7 @@ internal sealed class GeneralConfigComponent : ConfigComponent
             if (ImGui.IsItemHovered())
             {
                 using (ImRaii.Tooltip())
+                using (ImRaii.TextWrapPos(ImGui.GetFontSize() * 35.0f))
                 {
                     ImGui.Text("Questionable will automatically refresh a quest step if it appears to be stuck after the configured delay.".Loc());
                     ImGui.Text("This helps resume automated quest completion when interruptions occur.".Loc());
@@ -412,6 +417,7 @@ internal sealed class GeneralConfigComponent : ConfigComponent
                 {
                     using (DisabledAwareTooltip.FullAlpha())
                     using (ImRaii.Tooltip())
+                    using (ImRaii.TextWrapPos(ImGui.GetFontSize() * 35.0f))
                     {
                         ImGui.Text("Only applies when the destination is an aetheryte crystal: if arriving and attuning keeps interrupting and retrying 3 times in a row, Questionable will walk a short random distance and recalculate the route from there, instead of waiting for the delay above.".Loc());
                         ImGui.Text("Does not teleport anywhere - only a small (1.5-3 yalm) walk, meant to nudge vnavmesh/the game out of a bad position or facing.".Loc());
@@ -438,6 +444,7 @@ internal sealed class GeneralConfigComponent : ConfigComponent
                 {
                     using (DisabledAwareTooltip.FullAlpha())
                     using (ImRaii.Tooltip())
+                    using (ImRaii.TextWrapPos(ImGui.GetFontSize() * 35.0f))
                     {
                         ImGui.Text("How long the character can move (running-in-place / stuck against geometry, near-zero actual displacement) before Questionable tries something else - jumping, or recalculating the route from the current position. This is separate from the 'stuck quest step' settings above; it reacts within seconds, not the delay set there.".Loc());
                         ImGui.Text("Lower = looks less suspicious standing/running in place, but reacts to brief, harmless hitches too - can cause more frequent route recalculations. Default 2.5s.".Loc());
@@ -464,6 +471,7 @@ internal sealed class GeneralConfigComponent : ConfigComponent
                 {
                     using (DisabledAwareTooltip.FullAlpha())
                     using (ImRaii.Tooltip())
+                    using (ImRaii.TextWrapPos(ImGui.GetFontSize() * 35.0f))
                     {
                         ImGui.Text("When the target is an NPC or event object with an obstacle in the way, movement would keep pushing toward the exact destination and get stuck against the obstacle. If you are already close enough to interact and stop making progress for the grace period above, Questionable stops moving and lets the interaction be attempted from where you stand.".Loc());
                         ImGui.Text("Questionable only considers stopping once you are within this distance, and then asks the game's own interact range check to confirm. Set to 0 to disable and always walk all the way in. Default 7 yalms.".Loc());
