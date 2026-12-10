@@ -690,7 +690,7 @@ internal sealed class SinglePlayerDutyConfigComponent
                     using var _ = ImRaii.PushId($"##Duty{dutyInfo.ContentFinderConditionId}");
                     using (ImRaii.Disabled(!dutyInfo.Enabled))
                     {
-                        ImGui.SetNextItemWidth(200);
+                        ImGui.SetNextItemWidth(200f.Scale());
                         if (ImGui.Combo(string.Empty, ref value, labels, labels.Length))
                         {
                             Configuration.SinglePlayerDuties.WhitelistedSinglePlayerDutyCfcIds.Remove(dutyInfo.ContentFinderConditionId);

@@ -183,7 +183,7 @@ internal sealed class GeneralConfigComponent : ConfigComponent
         }
 
         float gatheringWalkWithinDistance = Configuration.General.GatheringWalkWithinDistance;
-        ImGui.SetNextItemWidth(150f);
+        ImGui.SetNextItemWidth(150f.Scale());
         if (ImGui.DragFloat("Walk between nearby gathering points without mounting (yalms, 0 to disable)".Loc(),
                 ref gatheringWalkWithinDistance, 0.5f, 0f, 60f, "%.0f"))
         {
@@ -389,7 +389,7 @@ internal sealed class GeneralConfigComponent : ConfigComponent
             {
                 ImGui.Indent();
                 int autoStepRefreshDelay = Configuration.General.AutoStepRefreshDelaySeconds;
-                ImGui.SetNextItemWidth(150f);
+                ImGui.SetNextItemWidth(150f.Scale());
                 if (ImGui.SliderInt("Refresh delay (seconds)".Loc(), ref autoStepRefreshDelay, 30, 180))
                 {
                     Configuration.General.AutoStepRefreshDelaySeconds = autoStepRefreshDelay;
@@ -427,7 +427,7 @@ internal sealed class GeneralConfigComponent : ConfigComponent
 
                 ImGui.Spacing();
                 float movementStuckGraceSeconds = Configuration.General.MovementStuckGraceSeconds;
-                ImGui.SetNextItemWidth(150f);
+                ImGui.SetNextItemWidth(150f.Scale());
                 if (ImGui.DragFloat("Movement stuck grace period (seconds)".Loc(), ref movementStuckGraceSeconds, 0.1f, 1f, 8f, "%.1f"))
                 {
                     Configuration.General.MovementStuckGraceSeconds = movementStuckGraceSeconds;
@@ -453,7 +453,7 @@ internal sealed class GeneralConfigComponent : ConfigComponent
 
                 ImGui.Spacing();
                 float interactionRangeStopDistance = Configuration.General.InteractionRangeStopDistance;
-                ImGui.SetNextItemWidth(150f);
+                ImGui.SetNextItemWidth(150f.Scale());
                 if (ImGui.DragFloat("Stop when already close enough to interact (yalms, 0 to disable)".Loc(), ref interactionRangeStopDistance, 0.1f,
                         0f, 15f, "%.1f"))
                 {

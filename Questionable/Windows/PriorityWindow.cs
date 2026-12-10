@@ -68,13 +68,13 @@ internal sealed class PriorityWindow : LWindow
         _questSelector.DefaultPredicate = quest => questFunctions.IsQuestAccepted(quest.Id);
         _questSelector.QuestSelected = quest => _questController.ManualPriorityQuests.Add(quest);
 
-        Size = new Vector2(400, 400);
         SizeCondition = ImGuiCond.Once;
     }
 
     public override void PreDraw()
     {
-        // 最小尺寸跟字級走；Window 會再乘 GlobalScale，所以先除掉。
+        // 初始與最小尺寸跟字級走；Window 會再乘 GlobalScale，所以先除掉。
+        Size = new Vector2(400, 400).Scale() / ImGuiHelpers.GlobalScale;
         SizeConstraints = new WindowSizeConstraints
         {
             MinimumSize = new Vector2(400, 30).Scale() / ImGuiHelpers.GlobalScale,

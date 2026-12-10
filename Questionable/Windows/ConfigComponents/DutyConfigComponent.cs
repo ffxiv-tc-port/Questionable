@@ -200,7 +200,7 @@ internal sealed class DutyConfigComponent : ConfigComponent
                                 if (ImGui.TableNextColumn())
                                 {
                                     using var _ = ImRaii.PushId($"##Dungeon{cfcId}");
-                                    ImGui.SetNextItemWidth(200);
+                                    ImGui.SetNextItemWidth(200f.Scale());
                                     if (ImGui.Combo(string.Empty, ref value, labels, labels.Length))
                                     {
                                         Configuration.Duties.WhitelistedDutyCfcIds.Remove(cfcId);

@@ -72,13 +72,13 @@ internal sealed class QuestSelectionWindow : LWindow
         _uiUtils = uiUtils;
         _questTooltipComponent = questTooltipComponent;
 
-        Size = new Vector2(500, 200);
         SizeCondition = ImGuiCond.Once;
     }
 
     public override void PreDraw()
     {
-        // 最小尺寸跟字級走；Window 會再乘 GlobalScale，所以先除掉。
+        // 初始與最小尺寸跟字級走；Window 會再乘 GlobalScale，所以先除掉。
+        Size = new Vector2(500, 200).Scale() / ImGuiHelpers.GlobalScale;
         SizeConstraints = new WindowSizeConstraints
         {
             MinimumSize = new Vector2(500, 200).Scale() / ImGuiHelpers.GlobalScale

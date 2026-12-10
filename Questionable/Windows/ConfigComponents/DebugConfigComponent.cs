@@ -4,6 +4,7 @@ using Dalamud.Interface.Components;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using ECommons.ImGuiMethods;
 using ECommons.LanguageHelpers;
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
 using System;
@@ -68,7 +69,7 @@ internal sealed class DebugConfigComponent(
             using (ImRaii.PushIndent())
             {
                 int selectedHighlightColor = Array.IndexOf(HighlightColorValues, Configuration.Advanced.HighlightColor);
-                ImGui.SetNextItemWidth(150f);
+                ImGui.SetNextItemWidth(150f.Scale());
                 if (ImGui.Combo("Highlight Color".Loc(), ref selectedHighlightColor, HighlightColorNames, HighlightColorNames.Length))
                 {
                     Configuration.Advanced.HighlightColor = (ObjectHighlightColor)selectedHighlightColor;

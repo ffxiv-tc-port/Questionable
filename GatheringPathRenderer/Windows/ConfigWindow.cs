@@ -6,6 +6,7 @@ using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
+using ECommons.ImGuiMethods;
 using GatheringPathRenderer.Updater;
 
 namespace GatheringPathRenderer.Windows;
@@ -154,7 +155,7 @@ internal sealed class ConfigWindow : Window
                 int total = _pathDownloader.Total;
                 int processed = _pathDownloader.Processed;
                 float fraction = total > 0 ? (float)processed / total : 0f;
-                ImGui.ProgressBar(fraction, new Vector2(260, 0), $"{processed} / {total}");
+                ImGui.ProgressBar(fraction, new Vector2(260f.Scale(), 0), $"{processed} / {total}");
                 break;
             }
 

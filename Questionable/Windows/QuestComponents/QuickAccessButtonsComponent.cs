@@ -6,6 +6,7 @@ using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using ECommons.ImGuiMethods;
 using ECommons.LanguageHelpers;
 using Questionable.Controller;
 using System;
@@ -134,7 +135,7 @@ internal sealed class QuickAccessButtonsComponent
         ImDrawListPtr dl = ImGui.GetWindowDrawList();
         Vector2 cursor = ImGui.GetCursorScreenPos();
 
-        float iconPadding = 3 * ImGuiHelpers.GlobalScale;
+        float iconPadding = 3f.Scale();
 
         // Draw an ImGui button with the icon and text
         float buttonWidth = iconSize1.X + iconSize2.X + textSize1.X + textSize2.X +

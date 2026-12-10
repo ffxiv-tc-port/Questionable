@@ -34,13 +34,13 @@ internal sealed class QuestValidationWindow : LWindow
         _questController = questController;
         _pluginInterface = pluginInterface;
 
-        Size = new Vector2(600, 200);
         SizeCondition = ImGuiCond.Once;
     }
 
     public override void PreDraw()
     {
-        // 最小尺寸跟字級走；Window 會再乘 GlobalScale，所以先除掉。
+        // 初始與最小尺寸跟字級走；Window 會再乘 GlobalScale，所以先除掉。
+        Size = new System.Numerics.Vector2(600, 200).Scale() / ImGuiHelpers.GlobalScale;
         SizeConstraints = new WindowSizeConstraints
         {
             MinimumSize = new System.Numerics.Vector2(600, 200).Scale() / ImGuiHelpers.GlobalScale
@@ -58,7 +58,7 @@ internal sealed class QuestValidationWindow : LWindow
         }
 
         ImGui.TableSetupColumn("Quest".Loc(), ImGuiTableColumnFlags.WidthFixed, 50f.Scale());
-        ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthFixed, 200);
+        ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthFixed, 200f.Scale());
         ImGui.TableSetupColumn("Seq".Loc(), ImGuiTableColumnFlags.WidthFixed, 30f.Scale());
         ImGui.TableSetupColumn("Step".Loc(), ImGuiTableColumnFlags.WidthFixed, 30f.Scale());
         ImGui.TableSetupColumn("Issue".Loc(), ImGuiTableColumnFlags.None, 200);

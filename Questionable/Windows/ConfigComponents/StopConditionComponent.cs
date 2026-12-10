@@ -4,6 +4,7 @@ using Dalamud.Interface.Components;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using ECommons.ImGuiMethods;
 using ECommons.LanguageHelpers;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using Questionable.Controller;
@@ -89,7 +90,7 @@ internal sealed class StopConditionComponent : ConfigComponent
             using (ImRaii.Disabled(!levelToStopAfter))
             {
                 int targetLevel = Configuration.Stop.TargetLevel;
-                ImGui.SetNextItemWidth(100);
+                ImGui.SetNextItemWidth(100f.Scale());
                 if (ImGui.InputInt("Stop at level".Loc(), ref targetLevel, 1, 5))
                 {
                     Configuration.Stop.TargetLevel = Math.Max(1, Math.Min(100, targetLevel));
