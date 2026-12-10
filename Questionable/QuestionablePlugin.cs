@@ -33,6 +33,7 @@ using Questionable.Windows.JournalComponents;
 using Questionable.Windows.QuestComponents;
 using Questionable.Windows.Utils;
 using System;
+using System.Collections.Generic;
 using Action = Questionable.Controller.Steps.Interactions.Action;
 
 namespace Questionable;
@@ -62,6 +63,10 @@ public sealed class QuestionablePlugin : IDalamudPlugin
     {
         ArgumentNullException.ThrowIfNull(pluginInterface);
         ArgumentNullException.ThrowIfNull(chatGui);
+        ArgumentNullException.ThrowIfNull(pluginLog);
+        LoadTimer totalTimer = LoadTimer.Start();
+        LoadTimer stageTimer = totalTimer;
+        List<string> loadStages = [];
         ECommonsMain.Init(pluginInterface, this, Module.DalamudReflector);
         // 「正在關閉中的視窗不要再按第二次」的閘門（AddonPressGuard）。
         // 訂閱越早越好：同一個外掛內部的 Framework.Update 多播委派包在單一 try/catch 裡，
@@ -74,9 +79,11 @@ public sealed class QuestionablePlugin : IDalamudPlugin
         Localization.Init(pluginInterface.UiLanguage is "tw" or "zh" or "zh-Hant" or "zh-Hans"
             ? "ChineseTraditional"
             : "English");
+        loadStages.Add($"ECommons 與語系初始化 {stageTimer}");
 
         try
         {
+            stageTimer = LoadTimer.Start();
             ServiceCollection serviceCollection = [];
             serviceCollection.AddLogging(builder => builder.SetMinimumLevel(LogLevel.Trace)
                 .ClearProviders()
@@ -113,7 +120,12 @@ public sealed class QuestionablePlugin : IDalamudPlugin
             serviceCollection.AddSingleton<DalamudInitializer>();
 
             _serviceProvider = serviceCollection.BuildServiceProvider();
-            Initialize(_serviceProvider);
+            loadStages.Add($"登錄並建立容器 {stageTimer}");
+            Initialize(_serviceProvider, loadStages);
+
+            // 當下直接寫：QuestRegistry 的記錄是延後一起寫出的，時間戳不能拿來分段。
+            pluginLog.Information(
+                $"[LoadDiag] 建構子合計 {totalTimer}；其中 {string.Join("、", loadStages)}；任務登錄解析各段：{_serviceProvider.GetRequiredService<QuestRegistry>().LastPrepareTimings}");
         }
         catch(Exception)
         {
@@ -387,20 +399,41 @@ public sealed class QuestionablePlugin : IDalamudPlugin
         serviceCollection.AddSingleton<IQuestValidator>(sp => sp.GetRequiredService<JsonSchemaValidator>());
     }
 
-    private static void Initialize(IServiceProvider serviceProvider)
+    /// <remarks>
+    /// 先解析 QuestData／QuestValidator／TerritoryData 只為了分開計時：順序與容器解析
+    /// QuestRegistry 建構子參數時相同，建出來的單例與先後都不變。
+    /// </remarks>
+    private static void Initialize(IServiceProvider serviceProvider, List<string> loadStages)
     {
-        serviceProvider.GetRequiredService<QuestRegistry>().Reload();
-        serviceProvider.GetRequiredService<GatheringPointRegistry>().Reload();
-        serviceProvider.GetRequiredService<SinglePlayerDutyConfigComponent>().Reload();
-        serviceProvider.GetRequiredService<CommandHandler>();
-        serviceProvider.GetRequiredService<ContextMenuController>();
-        serviceProvider.GetRequiredService<CraftworksSupplyController>();
-        serviceProvider.GetRequiredService<CreditsController>();
-        serviceProvider.GetRequiredService<HelpUiController>();
-        serviceProvider.GetRequiredService<ShopController>();
-        serviceProvider.GetRequiredService<QuestionableIpc>();
-        serviceProvider.GetRequiredService<DalamudInitializer>();
-        serviceProvider.GetRequiredService<TextAdvanceIpc>();
-        serviceProvider.GetRequiredService<YesAlreadyIpc>();
+        Timed(loadStages, "QuestData", () => serviceProvider.GetRequiredService<QuestData>());
+        Timed(loadStages, "QuestValidator", () => serviceProvider.GetRequiredService<QuestValidator>());
+        Timed(loadStages, "TerritoryData", () => serviceProvider.GetRequiredService<TerritoryData>());
+        QuestRegistry questRegistry = null!;
+        Timed(loadStages, "QuestRegistry", () => questRegistry = serviceProvider.GetRequiredService<QuestRegistry>());
+        Timed(loadStages, "QuestRegistry.Reload", () => questRegistry.Reload());
+        GatheringPointRegistry gatheringPointRegistry = null!;
+        Timed(loadStages, "GatheringPointRegistry",
+            () => gatheringPointRegistry = serviceProvider.GetRequiredService<GatheringPointRegistry>());
+        Timed(loadStages, "GatheringPointRegistry.Reload", () => gatheringPointRegistry.Reload());
+        Timed(loadStages, "SinglePlayerDutyConfigComponent",
+            () => serviceProvider.GetRequiredService<SinglePlayerDutyConfigComponent>().Reload());
+        Timed(loadStages, "CommandHandler", () => serviceProvider.GetRequiredService<CommandHandler>());
+        Timed(loadStages, "ContextMenuController", () => serviceProvider.GetRequiredService<ContextMenuController>());
+        Timed(loadStages, "CraftworksSupplyController",
+            () => serviceProvider.GetRequiredService<CraftworksSupplyController>());
+        Timed(loadStages, "CreditsController", () => serviceProvider.GetRequiredService<CreditsController>());
+        Timed(loadStages, "HelpUiController", () => serviceProvider.GetRequiredService<HelpUiController>());
+        Timed(loadStages, "ShopController", () => serviceProvider.GetRequiredService<ShopController>());
+        Timed(loadStages, "QuestionableIpc", () => serviceProvider.GetRequiredService<QuestionableIpc>());
+        Timed(loadStages, "DalamudInitializer", () => serviceProvider.GetRequiredService<DalamudInitializer>());
+        Timed(loadStages, "TextAdvanceIpc", () => serviceProvider.GetRequiredService<TextAdvanceIpc>());
+        Timed(loadStages, "YesAlreadyIpc", () => serviceProvider.GetRequiredService<YesAlreadyIpc>());
+    }
+
+    private static void Timed(List<string> loadStages, string name, System.Action step)
+    {
+        LoadTimer timer = LoadTimer.Start();
+        step();
+        loadStages.Add($"{name} {timer}");
     }
 }

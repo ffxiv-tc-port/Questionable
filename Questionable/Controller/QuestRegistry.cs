@@ -156,7 +156,15 @@ internal sealed class QuestRegistry
         public int SkippedQuestCount { get; set; }
 
         public List<PendingLog> PendingLogs { get; } = [];
+
+        /// <summary>解析各段的耗時（「名稱 耗時」），純資料、持鎖時也只往這裡加。</summary>
+        public List<string> StageTimings { get; } = [];
     }
+
+    /// <summary>
+    /// 最近一次 <see cref="PrepareReload"/> 各段耗時（以「、」連接），給外掛建構子的載入診斷用。
+    /// </summary>
+    public string LastPrepareTimings { get; private set; } = string.Empty;
 
     /// <summary>
     /// 重新載入：解析 → 換上去 → 發表副作用。
@@ -198,6 +206,7 @@ internal sealed class QuestRegistry
             LoadQuestsFromAssembly(batch);
             LoadQuestsFromProjectDirectory(batch);
 
+            LoadTimer timer = LoadTimer.Start();
             try
             {
                 LoadFromDirectory(batch,
@@ -211,8 +220,17 @@ internal sealed class QuestRegistry
                     [], e, null));
             }
 
+            batch.StageTimings.Add($"使用者任務資料夾 {timer}");
+
+            timer = LoadTimer.Start();
             LoadCfcIds(batch);
+            batch.StageTimings.Add($"任務副本對照 {timer}");
+
+            timer = LoadTimer.Start();
             ValidateQuests(batch);
+            batch.StageTimings.Add($"排入驗證 {timer}");
+
+            LastPrepareTimings = string.Join("、", batch.StageTimings);
             return batch;
         }
     }
@@ -309,7 +327,12 @@ internal sealed class QuestRegistry
         int skippedQuestCount = 0;
         List<ElementId> skippedQuestIds = [];
         string? firstSkipReason = null;
-        foreach((ElementId questId, QuestRoot questRoot) in AssemblyQuestLoader.GetQuests())
+        LoadTimer timer = LoadTimer.Start();
+        IReadOnlyDictionary<ElementId, QuestRoot> assemblyQuests = AssemblyQuestLoader.GetQuests();
+        // 第一次呼叫才跑產生的建表碼（JIT 量大），之後是快取；和下面逐條查任務表分開記。
+        batch.StageTimings.Add($"內建任務路線建表 {timer}");
+        timer = LoadTimer.Start();
+        foreach((ElementId questId, QuestRoot questRoot) in assemblyQuests)
         {
             try
             {
@@ -335,6 +358,7 @@ internal sealed class QuestRegistry
         }
 
         batch.SkippedQuestCount = skippedQuestCount;
+        batch.StageTimings.Add($"內建任務對照任務表 {timer}");
 
         if(skippedQuestCount > 0)
         {
