@@ -202,7 +202,8 @@ internal sealed class QuestWindow : LWindow, IPersistableWindowConfig
                     ImGui.Separator();
                 }
 
-                _creationUtilsComponent.Draw();
+                if (ImGui.CollapsingHeader("Target tools###QstTargetTools".Loc()))
+                    _creationUtilsComponent.Draw();
                 ImGui.Separator();
 
                 _quickAccessButtonsComponent.Draw();
