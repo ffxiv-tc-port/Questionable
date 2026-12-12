@@ -268,7 +268,8 @@
           "TerritoryId": 152,
           "InteractionType": "UseItem",
           "StopDistance": 4,
-          "ItemId": 2001182
+          "ItemId": 2001182,
+          "CompletionQuestVariablesFlags": [null,null,null,null,null,128]
         },
         {
           "Position": {
@@ -292,7 +293,8 @@
           "TerritoryId": 152,
           "InteractionType": "UseItem",
           "StopDistance": 4,
-          "ItemId": 2001182
+          "ItemId": 2001182,
+          "CompletionQuestVariablesFlags": [null,null,null,null,null,32]
         },
         {
           "Position": {
@@ -316,7 +318,8 @@
           "TerritoryId": 152,
           "InteractionType": "UseItem",
           "StopDistance": 4,
-          "ItemId": 2001182
+          "ItemId": 2001182,
+          "CompletionQuestVariablesFlags": [null,null,null,null,null,64]
         }
       ]
     },

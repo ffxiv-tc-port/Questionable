@@ -1,0 +1,51 @@
+{
+  "$schema": "https://qstxiv.github.io/schema/quest-v1.json",
+  "Author": "Kagekazu",
+  "QuestSequence": [
+    {
+      "Sequence": 0,
+      "Steps": [
+        {
+          "DataId": 1013429,
+          "Position": {
+            "X": -516.911,
+            "Y": 60.5325,
+            "Z": 485.649
+          },
+          "TerritoryId": 400,
+          "InteractionType": "AcceptQuest"
+        }
+      ]
+    },
+    {
+      "Sequence": 1,
+      "Steps": [
+        {
+          "DataId": 2005682,
+          "Position": {
+            "X": -517.179,
+            "Y": 60.8763,
+            "Z": 486.548
+          },
+          "TerritoryId": 400,
+          "InteractionType": "Interact"
+        }
+      ]
+    },
+    {
+      "Sequence": 255,
+      "Steps": [
+        {
+          "DataId": 1012081,
+          "Position": {
+            "X": 364.095,
+            "Y": -73.3196,
+            "Z": 678.034
+          },
+          "TerritoryId": 400,
+          "InteractionType": "CompleteQuest"
+        }
+      ]
+    }
+  ]
+}
