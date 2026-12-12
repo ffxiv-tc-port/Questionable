@@ -1,6 +1,7 @@
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Plugin.Services;
+using ECommons.LanguageHelpers;
 using Lumina.Excel.Sheets;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -9,6 +10,7 @@ using Questionable.Functions;
 using Questionable.Model;
 using Questionable.Model.Questing;
 using System;
+using System.Globalization;
 using System.Numerics;
 using Action = System.Action;
 using Mount = Questionable.Controller.Steps.Common.Mount;
@@ -36,7 +38,8 @@ internal sealed class MoveExecutor
     private readonly MovementController _movementController = movementController;
     private readonly IObjectTable _objectTable = objectTable;
     private readonly IServiceProvider _serviceProvider = serviceProvider;
-    private bool _canRestart;
+    private readonly StoppedMovementWatch _stoppedWatch = new();
+    private bool _stopNoticeLogged;
     private Vector3 _destination;
 
     private (Mount.MountExecutor Executor, Mount.MountTask Task)? _mountBeforeMovement;
@@ -59,34 +62,101 @@ internal sealed class MoveExecutor
 
         if (_movementController.IsPathfinding || _movementController.IsPathRunning)
         {
+            _stoppedWatch.PathActive();
+            _stopNoticeLogged = false;
             return ETaskResult.StillRunning;
         }
+
+        if (_objectTable[0]?.Position is not { } position)
+        {
+            return ETaskResult.StillRunning;
+        }
+
+        DateTime now = DateTime.Now;
+        _stoppedWatch.Observe(position, now);
 
         DateTime movementStartedAt = _movementController.MovementStartedAt;
-        if (movementStartedAt == DateTime.MaxValue || movementStartedAt.AddSeconds(2) >= DateTime.Now)
+        if (movementStartedAt == DateTime.MaxValue || movementStartedAt.AddSeconds(2) >= now)
         {
             return ETaskResult.StillRunning;
         }
 
-        if (_canRestart &&
-            Vector3.Distance(_objectTable[0]!.Position, _destination) >
-            (Task.StopDistance ?? QuestStep.DefaultStopDistance) + 5f)
+        float distance = Vector3.Distance(position, _destination);
+        if (!Task.RestartNavigation || distance <= (Task.StopDistance ?? QuestStep.DefaultStopDistance) + 5f)
         {
-            _canRestart = false;
-            if (_clientState.TerritoryType == Task.TerritoryId)
-            {
-                _logger.LogInformation("Looks like movement was interrupted, re-attempting to move");
-                _startAction();
-                return ETaskResult.StillRunning;
-            }
-            else
+            return ETaskResult.TaskComplete;
+        }
+
+        if (_clientState.TerritoryType != Task.TerritoryId)
+        {
+            if (_stoppedWatch.CanRestartOnce)
             {
                 _logger.LogInformation(
                     "Looks like movement was interrupted, do nothing since we're in a different territory now");
             }
+
+            return ETaskResult.TaskComplete;
         }
 
-        return ETaskResult.TaskComplete;
+        MovementController.DestinationData? destination = _movementController.Destination;
+        EStoppedMovementAction action =
+            _stoppedWatch.Decide(now, destination == null, position, destination?.PathEnd);
+        switch (action)
+        {
+            case EStoppedMovementAction.Wait:
+                if (!_stopNoticeLogged && _stoppedWatch.SawMovement)
+                {
+                    _stopNoticeLogged = true;
+                    _logger.LogInformation(
+                        "Movement stopped {Distance:F1}y from {Destination} and the character is moving without a path; waiting until it stands still for {Quiet}s",
+                        distance, _destination.ToString("G", CultureInfo.InvariantCulture),
+                        StoppedMovementWatch.QuietTime.TotalSeconds);
+                }
+
+                return ETaskResult.StillRunning;
+
+            case EStoppedMovementAction.ResumeAfterManualMovement:
+                _stopNoticeLogged = false;
+                _logger.LogInformation(
+                    "Manual movement stopped {Distance:F1}y from {Destination}; resuming from the current position ({Resume}/{Max})",
+                    distance, _destination.ToString("G", CultureInfo.InvariantCulture),
+                    _stoppedWatch.ManualResumes, StoppedMovementWatch.MaxManualResumes);
+                _startAction();
+                return ETaskResult.StillRunning;
+
+            case EStoppedMovementAction.RestartOnce:
+                _stopNoticeLogged = false;
+                _logger.LogInformation("Looks like movement was interrupted, re-attempting to move");
+                _startAction();
+                return ETaskResult.StillRunning;
+
+            case EStoppedMovementAction.GiveUp:
+                throw GiveUp(distance);
+
+            default:
+                return ETaskResult.TaskComplete;
+        }
+    }
+
+    /// <summary>不回 TaskComplete：那會讓下一個互動步驟在幾百米外找不到目標、靜默跳過。</summary>
+    private ManualActionRequiredException GiveUp(float distance)
+    {
+        string reason = _stoppedWatch.SawMovement
+            ? $"manual movement resumed {_stoppedWatch.ManualResumes} time(s), limit {StoppedMovementWatch.MaxManualResumes}"
+            : "movement stopped again after the retry";
+        _logger.LogInformation(
+            "Movement stopped {Distance:F1}y from {Destination} ({Reason}); stopping automatic questing",
+            distance, _destination.ToString("G", CultureInfo.InvariantCulture), reason);
+
+        int yalms = (int)MathF.Round(distance);
+        QuestController.QuestProgress? quest = _serviceProvider.GetService<QuestController>()?.CurrentQuest;
+        string chatMessage = quest != null
+            ? "Movement for ?? (??/??/??) stopped ?? yalms short of its destination. Automatic questing has been stopped; press Start to try again."
+                .Loc(quest.Quest.Info.Name, quest.Quest.Id, quest.Sequence, quest.Step, yalms)
+            : "Movement stopped ?? yalms short of its destination. Automatic questing has been stopped; press Start to try again."
+                .Loc(yalms);
+        return new ManualActionRequiredException($"Movement stopped {distance:F1}y from destination: {reason}",
+            chatMessage);
     }
 
     public override bool WasInterrupted()
@@ -150,7 +220,8 @@ internal sealed class MoveExecutor
 
     protected override bool Start()
     {
-        _canRestart = Task.RestartNavigation;
+        _stoppedWatch.Reset(Task.RestartNavigation);
+        _stopNoticeLogged = false;
         _destination = Task.Destination;
 
 

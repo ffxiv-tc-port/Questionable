@@ -299,6 +299,7 @@ internal sealed class MovementController
                     string.Join(" → ",
                         _pathfindTask.Result.Select(x => x.ToString("G", CultureInfo.InvariantCulture))));
 
+                Destination.PathEnd = navPoints.Count > 0 ? navPoints[^1] : null;
                 navmeshIpc.MoveTo(navPoints, Destination.IsFlying);
                 _pathRunningSnapshot = true;
                 MovementStartedAt = DateTime.Now;
@@ -593,6 +594,7 @@ internal sealed class MovementController
         PrepareNavigation(type, dataId, to.Last(), fly, sprint, stopDistance, verticalStopDistance ?? DefaultVerticalInteractionDistance, land, false);
 
         logger.LogInformation("Moving to {Destination}", Destination);
+        Destination.PathEnd = to[^1];
         navmeshIpc.MoveTo(to, fly);
         _pathRunningSnapshot = true;
         MovementStartedAt = DateTime.Now;
@@ -932,6 +934,9 @@ internal sealed class MovementController
         public int NavmeshCalculations { get; set; }
         public List<Vector3> PartialRoute { get; } = [];
         public LastWaypointData? LastWaypoint { get; set; }
+
+        /// <summary>最後一次交給 vnavmesh 的路徑終點；跟目的地不同＝目的地不在 navmesh 上。</summary>
+        public Vector3? PathEnd { get; set; }
 
         public bool ShouldRecalculateNavmesh()
         {
