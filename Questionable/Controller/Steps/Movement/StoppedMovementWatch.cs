@@ -34,9 +34,13 @@ internal sealed class StoppedMovementWatch
     internal const int MaxManualResumes = 10;
     internal static readonly TimeSpan QuietTime = TimeSpan.FromSeconds(1);
 
+    /// <summary>等不到停手的上限（同 vnavmesh 讓位上限）：移動平台、漂浮、別的插件持續推動角色時不無聲卡住。</summary>
+    internal static readonly TimeSpan MaxWaitForStill = TimeSpan.FromSeconds(30);
+
     private Vector3? _anchor;
     private DateTime _lastMovedAt;
     private bool _sawMovement;
+    private DateTime? _waitingSince;
 
     public int ManualResumes { get; private set; }
 
@@ -44,12 +48,16 @@ internal sealed class StoppedMovementWatch
 
     public bool SawMovement => _sawMovement;
 
+    /// <summary>最近一次 <see cref="EStoppedMovementAction.GiveUp"/> 是因為等停手超過 <see cref="MaxWaitForStill"/>。</summary>
+    public bool WaitTimedOut { get; private set; }
+
     /// <summary>每個移動步驟開始時呼叫。</summary>
     public void Reset(bool canRestartOnce)
     {
         PathActive();
         ManualResumes = 0;
         CanRestartOnce = canRestartOnce;
+        WaitTimedOut = false;
     }
 
     /// <summary>路徑在算或在跑的每一幀呼叫：清掉這一次停下的觀察。</summary>
@@ -57,6 +65,7 @@ internal sealed class StoppedMovementWatch
     {
         _anchor = null;
         _sawMovement = false;
+        _waitingSince = null;
     }
 
     /// <summary>路徑沒在算也沒在跑的每一幀呼叫。</summary>
@@ -86,7 +95,14 @@ internal sealed class StoppedMovementWatch
             return ConsumeRestartOnce();
 
         if (_anchor == null || now - _lastMovedAt < QuietTime)
-            return EStoppedMovementAction.Wait;
+        {
+            _waitingSince ??= now;
+            if (now - _waitingSince.Value < MaxWaitForStill)
+                return EStoppedMovementAction.Wait;
+
+            WaitTimedOut = true;
+            return EStoppedMovementAction.GiveUp;
+        }
 
         if (_sawMovement)
         {

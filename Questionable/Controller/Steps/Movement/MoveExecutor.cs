@@ -141,7 +141,9 @@ internal sealed class MoveExecutor
     /// <summary>不回 TaskComplete：那會讓下一個互動步驟在幾百米外找不到目標、靜默跳過。</summary>
     private ManualActionRequiredException GiveUp(float distance)
     {
-        string reason = _stoppedWatch.SawMovement
+        string reason = _stoppedWatch.WaitTimedOut
+            ? $"持續偵測到移動 {StoppedMovementWatch.MaxWaitForStill.TotalSeconds:F0} 秒、等不到停手"
+            : _stoppedWatch.SawMovement
             ? $"manual movement resumed {_stoppedWatch.ManualResumes} time(s), limit {StoppedMovementWatch.MaxManualResumes}"
             : "movement stopped again after the retry";
         _logger.LogInformation(
