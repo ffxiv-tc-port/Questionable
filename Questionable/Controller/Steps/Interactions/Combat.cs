@@ -1,4 +1,6 @@
-﻿using Questionable.Controller.CombatModules;
+﻿using Dalamud.Plugin.Services;
+using ECommons.LanguageHelpers;
+using Questionable.Controller.CombatModules;
 using Questionable.Controller.Steps.Common;
 using Questionable.Controller.Steps.Shared;
 using Questionable.Controller.Utils;
@@ -194,13 +196,28 @@ internal static class Combat
     internal sealed class HandleCombat
     (
         CombatController combatController,
-        QuestFunctions questFunctions) : TaskExecutor<Task>
+        QuestFunctions questFunctions,
+        Configuration configuration,
+        IChatGui chatGui) : TaskExecutor<Task>
     {
         private CombatController.EStatus _status = CombatController.EStatus.NotStarted;
 
         protected override bool Start()
         {
-            return combatController.Start(Task.CombatData);
+            if (combatController.Start(Task.CombatData))
+            {
+                return true;
+            }
+
+            // 刻意每輪只說一次、不請 TataruPraise 喊：戰鬥模組選「無」、改用別的戰鬥插件打怪是常態用法。
+            if (configuration.Notifications.Enabled && combatController.TryClaimUnhandledFightNotice())
+            {
+                chatGui.Print(
+                    "Questionable is not fighting here: no combat module can handle it (the combat module is None, or the selected combat plugin is unavailable). Fight yourself or let another combat plugin do it. Shown once per run.".Loc(),
+                    CommandHandler.MessageTag, CommandHandler.TagColor);
+            }
+
+            return false;
         }
 
         public override ETaskResult Update()

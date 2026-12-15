@@ -16,7 +16,7 @@ internal sealed class QuestInfo : IQuestInfo
 {
     public QuestInfo(ExcelQuest ogquest, uint newGamePlusChapter, byte startingCity, JournalGenreOverrides journalGenreOverrides)
     {
-        TempQuest quest = Svc.Data.GetExcelSheet<TempQuest>().GetRow(ogquest.RowId);
+        ExcelQuest quest = ogquest;
         QuestId = QQuestId.FromRowId(quest.RowId);
 
         string suffix = QuestId.Value switch
@@ -37,7 +37,8 @@ internal sealed class QuestInfo : IQuestInfo
             var _ => ""
         };
 
-        Name = $"{quest.Name}{suffix}";
+        GameName = $"{quest.Name}";
+        Name = $"{GameName}{suffix}";
         Level = quest.ClassJobLevel[0];
         IssuerDataId = quest.IssuerStart.RowId;
         IsRepeatable = quest.IsRepeatable;
@@ -59,9 +60,9 @@ internal sealed class QuestInfo : IQuestInfo
 
         ValueTuple<uint?, ushort?> genreAndSortKey = QuestId.Value switch
         {
-            >= 1119 and <= 1127 or 1579 => (journalGenreOverrides.ARelicRebornQuests, 0),
-            >= 4196 and <= 4209 => (journalGenreOverrides.ThavnairSideQuests, null),
-            4173 => (journalGenreOverrides.RadzAtHanSideQuests, null),
+            >= 1119 and <= 1127 or 1579 when journalGenreOverrides.ARelicRebornQuests is { } arr => (arr, 0),
+            >= 4196 and <= 4209 when journalGenreOverrides.ThavnairSideQuests is { } thavnair => (thavnair, null),
+            4173 when journalGenreOverrides.RadzAtHanSideQuests is { } radzAtHan => (radzAtHan, null),
             var _ => (quest.JournalGenre.ValueNullable?.RowId, null)
         };
         JournalGenre = genreAndSortKey.Item1;
@@ -108,6 +109,7 @@ internal sealed class QuestInfo : IQuestInfo
 
     public ElementId QuestId { get; }
     public string Name { get; }
+    public string GameName { get; }
     public ushort Level { get; }
     public uint IssuerDataId { get; }
     public bool IsRepeatable { get; }

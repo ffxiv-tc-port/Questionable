@@ -6,9 +6,10 @@ using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using ECommons.ImGuiMethods;
+using ECommons.LanguageHelpers;
 using Questionable.Controller;
 using System;
-using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 namespace Questionable.Windows.QuestComponents;
@@ -19,12 +20,10 @@ internal sealed class QuickAccessButtonsComponent
     QuestValidationWindow questValidationWindow,
     JournalProgressWindow journalProgressWindow,
     PriorityWindow priorityWindow,
-    Configuration configuration,
     ICommandManager commandManager,
     IDalamudPluginInterface pluginInterface)
 {
     private readonly ICommandManager _commandManager = commandManager;
-    private readonly Configuration _configuration = configuration;
     private readonly JournalProgressWindow _journalProgressWindow = journalProgressWindow;
     private readonly IDalamudPluginInterface _pluginInterface = pluginInterface;
     private readonly PriorityWindow _priorityWindow = priorityWindow;
@@ -42,11 +41,6 @@ internal sealed class QuickAccessButtonsComponent
         DrawReloadDataButton();
         ImGui.SameLine();
         DrawJournalProgressButton();
-        if (!_configuration.General.HideSponsorButton)
-        {
-            ImGui.SameLine();
-            DrawSponsorButton();
-        }
 
         if (_questRegistry.ValidationIssueCount > 0)
         {
@@ -57,14 +51,14 @@ internal sealed class QuickAccessButtonsComponent
 
     private void DrawQuestPriorityButton()
     {
-        if (ImGuiComponents.IconButtonWithText(FontAwesomeIcon.Exclamation, "Priority Quests"))
+        if (ImGuiComponents.IconButtonWithText(FontAwesomeIcon.Exclamation, "Priority Quests".Loc()))
         {
             _priorityWindow.ToggleOrUncollapse();
         }
 
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip("Configure priority quests which will be done as soon as possible.");
+            ImGui.SetTooltip("Configure priority quests which will be done as soon as possible.".Loc());
         }
     }
 
@@ -73,7 +67,7 @@ internal sealed class QuickAccessButtonsComponent
         bool isNavmeshAvailable = _commandManager.Commands.ContainsKey("/vnav");
         using (ImRaii.Disabled(!isNavmeshAvailable || !ImGui.IsKeyDown(ImGuiKey.ModCtrl)))
         {
-            if (ImGuiComponents.IconButtonWithText(FontAwesomeIcon.GlobeEurope, "Rebuild Navmesh"))
+            if (ImGuiComponents.IconButtonWithText(FontAwesomeIcon.GlobeEurope, "Rebuild Navmesh".Loc()))
             {
                 _commandManager.ProcessCommand("/vnav rebuild");
             }
@@ -83,18 +77,18 @@ internal sealed class QuickAccessButtonsComponent
         {
             if (!isNavmeshAvailable)
             {
-                ImGui.SetTooltip("vnavmesh is not available.\nPlease install it first.");
+                ImGui.SetTooltip("vnavmesh is not available.\nPlease install it first.".Loc());
             }
             else
             {
-                ImGui.SetTooltip("Hold CTRL to enable this button.\nRebuilding the navmesh will take some time.");
+                ImGui.SetTooltip("Hold CTRL to enable this button.\nRebuilding the navmesh will take some time.".Loc());
             }
         }
     }
 
     private void DrawReloadDataButton()
     {
-        if (ImGuiComponents.IconButtonWithText(FontAwesomeIcon.RedoAlt, "Reload Data"))
+        if (ImGuiComponents.IconButtonWithText(FontAwesomeIcon.RedoAlt, "Reload Data".Loc()))
         {
             Reload?.Invoke(this, EventArgs.Empty);
         }
@@ -109,24 +103,7 @@ internal sealed class QuickAccessButtonsComponent
 
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip("Journal Progress");
-        }
-    }
-
-    private static void DrawSponsorButton()
-    {
-        if (ImGuiComponents.IconButton(FontAwesomeIcon.Heart, null, null, ImGuiColors.DalamudRed))
-        {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = "https://github.com/sponsors/alydevs",
-                UseShellExecute = true
-            });
-        }
-
-        if (ImGui.IsItemHovered())
-        {
-            ImGui.SetTooltip("Sponsor QST development");
+            ImGui.SetTooltip("Journal Progress".Loc());
         }
     }
 
@@ -140,7 +117,7 @@ internal sealed class QuickAccessButtonsComponent
         }
 
         int partsToRender = errorCount == 0 || infoCount == 0 ? 1 : 2;
-        using ImRaii.IdDisposable id = ImRaii.PushId("validationissues");
+        using var id = ImRaii.PushId("validationissues");
 
         FontAwesomeIcon icon1 = FontAwesomeIcon.ExclamationTriangle;
         FontAwesomeIcon icon2 = FontAwesomeIcon.InfoCircle;
@@ -158,7 +135,7 @@ internal sealed class QuickAccessButtonsComponent
         ImDrawListPtr dl = ImGui.GetWindowDrawList();
         Vector2 cursor = ImGui.GetCursorScreenPos();
 
-        float iconPadding = 3 * ImGuiHelpers.GlobalScale;
+        float iconPadding = 3f.Scale();
 
         // Draw an ImGui button with the icon and text
         float buttonWidth = iconSize1.X + iconSize2.X + textSize1.X + textSize2.X +

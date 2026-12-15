@@ -1,5 +1,6 @@
 ﻿using Dalamud.Plugin.Services;
 using ECommons.ExcelServices;
+using ECommons.LanguageHelpers;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
@@ -10,6 +11,7 @@ using Questionable.External;
 using Questionable.Functions;
 using Questionable.Model;
 using Questionable.Model.Questing;
+using Questionable.Utils;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -59,6 +61,11 @@ internal static class Craft
         ILogger<DoCraft> logger,
         QuestController questController) : TaskExecutor<CraftTask>
     {
+        private const long CraftingPollMilliseconds = 500;
+
+        private CraftStallWatch? _stallWatch;
+        private bool _lastIsCrafting;
+        private long _nextCraftingPollAt = long.MinValue;
         private EItemQuality _itemQuality = EItemQuality.Any;
         private int _previousCount;
         private int _startingItemCount;
@@ -107,7 +114,7 @@ internal static class Craft
                         recipeLookup.Value.LTW.RowId,
                         recipeLookup.Value.WVR.RowId,
                         recipeLookup.Value.ALC.RowId,
-                        recipeLookup.Value.WVR.RowId
+                        recipeLookup.Value.CUL.RowId
                     }
                     .FirstOrDefault(x => x != 0);
             }
@@ -126,6 +133,7 @@ internal static class Craft
                 throw new TaskException($"Failed to start Artisan craft for recipe {recipeId}");
             }
 
+            _stallWatch = new(Environment.TickCount64);
             return true;
         }
 
@@ -155,17 +163,65 @@ internal static class Craft
                         return ETaskResult.StillRunning;
                     }
 
-                    AtkUnitBase* addon = AtkStage.Instance()->RaptureAtkUnitManager->GetAddonById((ushort)addonId);
+                    // 走守衛版 helper：RaptureAtkUnitManager 為 null 時不會裸解參考。
+                    AtkUnitBase* addon = AddonUtils.GetAddonById(addonId);
                     if (addon != null)
                     {
-                        addon->FireCallbackInt(-1);
+                        // 視窗名稱由實例自己讀:這條路徑只拿得到 AgentRecipeNote 的 addon id。
+                        if (AddonPressGuard.TryBeginPress(addon, "-1"))
+                        {
+                            addon->FireCallbackInt(-1);
+                        }
+
                         return ETaskResult.TaskComplete;
                     }
                 }
                 return ETaskResult.TaskComplete;
             }
 
-            return ETaskResult.StillRunning;
+            long now = Environment.TickCount64;
+            // 出口監看要等 Artisan 停下滿數秒才判，每 0.5 秒問一次 IPC 就夠，不必每幀問。
+            if (now >= _nextCraftingPollAt)
+            {
+                _nextCraftingPollAt = now + CraftingPollMilliseconds;
+                _lastIsCrafting = artisanIpc.IsCrafting();
+            }
+
+            return _stallWatch!.Update(_lastIsCrafting, currentCount, Task.ItemCount, now) switch
+            {
+                CraftStallWatch.EResult.NeverStarted => throw new ManualActionRequiredException(
+                    $"Artisan did not start crafting item {Task.ItemId} for quest {Task.Quest.Id} within {CraftStallWatch.NeverStartedMilliseconds / 1000}s",
+                    "Artisan did not start crafting ?? within ?? seconds. Automatic questing has been stopped; check Artisan's messages or craft it yourself, then press Start again.".Loc(
+                        GetItemName(), CraftStallWatch.NeverStartedMilliseconds / 1000)),
+                CraftStallWatch.EResult.StoppedShort => throw CreateStoppedShortException(currentCount),
+                _ => ETaskResult.StillRunning,
+            };
+        }
+
+        private unsafe ManualActionRequiredException CreateStoppedShortException(int owned)
+        {
+            string itemName = GetItemName();
+            if (_itemQuality != EItemQuality.HQ)
+            {
+                return new ManualActionRequiredException(
+                    $"Artisan stopped with {owned}/{Task.ItemCount}x {Task.ItemId} ({_itemQuality}) for quest {Task.Quest.Id}",
+                    "Artisan stopped but there are only ?? of the ?? ?? needed. Automatic questing has been stopped; craft the rest yourself, then press Start again.".Loc(
+                        owned, Task.ItemCount, itemName));
+            }
+
+            int nqOwned = InventoryManager.Instance()->GetInventoryItemCount(Task.ItemId, false, false);
+            return new ManualActionRequiredException(
+                $"Artisan stopped with HQ {owned}/{Task.ItemCount}, NQ {nqOwned} of item {Task.ItemId} for quest {Task.Quest.Id}",
+                "This step needs high-quality ?? x??; you have ?? HQ and ?? NQ and Artisan has stopped. Automatic questing has been stopped; craft the rest in high quality yourself, then press Start again.".Loc(
+                    itemName, Task.ItemCount, owned, nqOwned));
+        }
+
+        private string GetItemName()
+        {
+            string? name = dataManager.GetExcelSheet<Item>().GetRowOrDefault(Task.ItemId)?.Name.ToString();
+            return string.IsNullOrEmpty(name)
+                ? Task.ItemId.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                : name;
         }
 
         private EItemQuality GetItemQuality()

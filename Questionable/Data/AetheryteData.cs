@@ -1,6 +1,8 @@
 ﻿using Dalamud.Plugin.Services;
 using Lumina.Excel.Sheets;
 using Questionable.Model.Common;
+using Questionable.Model.Common.Converter;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
@@ -267,6 +269,7 @@ internal sealed class AetheryteData
                 { EAetheryteLocation.TuliyollalVollokShoonsa, new(-99.13794f, 100.72473f, -222.03406f) },
                 { EAetheryteLocation.TuliyollalWachumeqimeqi, new(166.27747f, -17.990417f, 38.742676f) },
                 { EAetheryteLocation.TuliyollalBrightploomPost, new(71.7937f, 47.074097f, -333.21124f) },
+                { EAetheryteLocation.TuliyollalPhantomVillage, new(43.22075f, 0.019997219f, -1.406158f) },
 
                 { EAetheryteLocation.SolutionNine, new(-0.015319824f, 8.987488f, -0.015319824f) },
                 { EAetheryteLocation.SolutionNineInformationCenter, new(-30.441833f, -6.0579224f, 209.3385f) },
@@ -313,6 +316,23 @@ internal sealed class AetheryteData
     public ReadOnlyDictionary<EAetheryteLocation, uint> TerritoryIds { get; }
     public ReadOnlyDictionary<EAetheryteLocation, ushort> AethernetGroups { get; }
     private IReadOnlyList<uint> TownTerritoryIds { get; }
+
+    /// <summary>
+    ///     同一張地圖裡離 <paramref name="position"/> 最近、且 <paramref name="isUnlocked"/> 為真的大型乙太之光（城內乙太之晶不算）；沒有就回 null。
+    ///     沒有座標表的乙太之光距離算無限遠（排最後但仍可選）。
+    /// </summary>
+    public EAetheryteLocation? NearestAetheryteTo(uint territoryId, Vector3 position,
+        Func<EAetheryteLocation, bool> isUnlocked)
+    {
+        return TerritoryIds
+            .Where(x => x.Value == territoryId && AetheryteConverter.IsLargeAetheryte(x.Key))
+            .Select(x => x.Key)
+            .Where(isUnlocked)
+            .OrderBy(x => CalculateDistance(position, territoryId, x))
+            .ThenBy(x => (uint)x)
+            .Select(x => (EAetheryteLocation?)x)
+            .FirstOrDefault();
+    }
 
     public float CalculateDistance(Vector3 fromPosition, uint fromTerritoryType, EAetheryteLocation to)
     {

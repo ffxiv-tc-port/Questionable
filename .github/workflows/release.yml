@@ -1,291 +1,165 @@
-name: Auto release on watched branch push
+name: Release
 
 on:
-  push:
-    branches: [ new-main, testing ]
   workflow_dispatch:
-    inputs:
-      force_release:
-        description: 'Force create release even if tag exists'
-        required: false
-        default: false
-        type: boolean
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-
 permissions:
-  contents: write
-
+  contents: read
 jobs:
-  detect-version-change:
-    runs-on: ubuntu-latest
-    if: contains(fromJson(vars.RELEASE_USERNAMES), github.actor)
-    outputs:
-      version: ${{ steps.get-version.outputs.version }}
-      should-release: ${{ steps.check-release.outputs.should-release }}
-      tag-exists: ${{ steps.check-tag.outputs.exists }}
-      testing: ${{ steps.is-testing.outputs.testing }}
-      branch: ${{ steps.is-testing.outputs.branch }}
+  build:
+    permissions:
+      contents: write
+    runs-on: windows-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
-
-      - name: Extract version from Directory.Build.targets
-        id: get-version
-        run: |
-          # Extract version using xmllint for more reliable parsing
-          if command -v xmllint >/dev/null 2>&1; then
-            VERSION=$(xmllint --xpath "string(//PropertyGroup/Version)" Directory.Build.targets 2>/dev/null || true)
-          fi
-          
-          # Fallback to grep if xmllint fails or is not available
-          if [ -z "$VERSION" ]; then
-            VERSION=$(grep -oP '<Version>\K[^<]+' Directory.Build.targets | head -1)
-          fi
-          
-          if [ -z "$VERSION" ]; then
-            echo "Error: Could not extract version from Directory.Build.targets"
-            exit 1
-          fi
-          
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "Detected version: $VERSION"
-      - name: Check if branch is testing
-        id: is-testing
-        run: |
-          BRANCH=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}
-          if [ "$BRANCH" = "new-main" ]; then
-            echo "testing=false" >> $GITHUB_OUTPUT
-            echo "branch=latest" >> $GITHUB_OUTPUT
-          else
-            echo "testing=true" >> $GITHUB_OUTPUT
-            echo "branch=testing" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Check if tag already exists
-        id: check-tag
-        run: |
-          TAG="v${{ steps.get-version.outputs.version }}"
-          if git ls-remote --tags origin | grep -q "refs/tags/$TAG$"; then
-            echo "exists=true" >> $GITHUB_OUTPUT
-            echo "Tag $TAG already exists"
-          else
-            echo "exists=false" >> $GITHUB_OUTPUT
-            echo "Tag $TAG does not exist"
-          fi
-
-      - name: Determine if release should be created
-        id: check-release
-        run: |
-          FORCE_RELEASE="${{ github.event.inputs.force_release }}"
-          TAG_EXISTS="${{ steps.check-tag.outputs.exists }}"
-          
-          if [ "$FORCE_RELEASE" = "true" ] || [ "$TAG_EXISTS" = "false" ]; then
-            echo "should-release=true" >> $GITHUB_OUTPUT
-            echo "Will create release"
-          else
-            echo "should-release=false" >> $GITHUB_OUTPUT
-            echo "Will not create release (tag exists and not forced)"
-          fi
-
-  build-and-release:
-    needs: detect-version-change
-    if: needs.detect-version-change.outputs.should-release == 'true'
-    runs-on: ubuntu-latest
-    env:
-      VERSION: ${{ needs.detect-version-change.outputs.version }}
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-        with:
+          persist-credentials: false
           submodules: recursive
-
-      - name: Set up .NET
-        uses: actions/setup-dotnet@v3
+      - name: Install .NET
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
-          dotnet-version: 10.0.x
-
-      - name: Generate changelog
-        id: changelog
+          dotnet-version: |
+            9.x
+            10.x
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}/dotnet
+      - name: Download Dalamud (pinned TC-compatible build)
+        shell: pwsh
         run: |
-          echo -e "changelog<<EOF\n$(cat CHANGELOG.md)\nEOF" >> $GITHUB_OUTPUT
-
-      - name: Cache NuGet packages
-        uses: actions/cache@v4
+          $pinUrl = 'https://github.com/ffxiv-tc-port/Dalamud/releases/download/dalamud-pin-v7.30.0.1/dalamud-api13-net9.zip'
+          Invoke-WebRequest -Uri $pinUrl -OutFile dalamud-pinned.zip
+          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath dalamud-pinned.zip).Hash
+          if ($sha -ne '6E1B3EEA235A26226772566D6A825DDF33E700DCEFEB158D356FBF8FB45650AB') { throw "pinned Dalamud SHA256 mismatch: $sha" }
+          Expand-Archive -Force dalamud-pinned.zip "$env:RUNNER_TEMP\dalamud-pinned\"
+      - name: Compute version
+        shell: pwsh
+        run: |
+          $ver = $env:GITHUB_REF_NAME -replace '^v'
+          "VER=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Build with dotnet
+        run: dotnet build --configuration Release Questionable/Questionable.csproj -p:DalamudLibPath="$env:RUNNER_TEMP\dalamud-pinned\" -p:Version=$env:VER -p:AssemblyVersion=$env:VER -p:FileVersion=$env:VER
+      - name: write version into manifest
+        shell: pwsh
+        run: |
+          $path = './Questionable/dist/Questionable/Questionable.json'
+          $json = Get-Content -Raw $path | ConvertFrom-Json
+          $json.AssemblyVersion = "$env:VER"
+          $json | ConvertTo-Json | Set-Content -Path $path
+      - name: Rename artifact to Questionable.zip
+        shell: pwsh
+        run: |
+          # 直接指名輸出路徑，不要用 -Recurse 找 latest.zip：加了 GatheringPathRenderer
+          # 之後同一棵樹底下會有兩個 latest.zip，萬用字元搜尋的順序不保證,撿錯一個就會把
+          # GatheringPathRenderer 的資產包成 Questionable.zip。
+          Copy-Item './Questionable/dist/Questionable/latest.zip' -Destination 'Questionable.zip'
+      - name: Build with dotnet (GatheringPathRenderer)
+        run: dotnet build --configuration Release GatheringPathRenderer/GatheringPathRenderer.csproj -p:DalamudLibPath="$env:RUNNER_TEMP\dalamud-pinned\" -p:Version=$env:VER -p:AssemblyVersion=$env:VER -p:FileVersion=$env:VER
+      - name: write version into manifest (GatheringPathRenderer)
+        shell: pwsh
+        run: |
+          $path = './GatheringPathRenderer/dist/GatheringPathRenderer/GatheringPathRenderer.json'
+          $json = Get-Content -Raw $path | ConvertFrom-Json
+          $json.AssemblyVersion = "$env:VER"
+          $json | ConvertTo-Json | Set-Content -Path $path
+      - name: write versioned manifest into latest.zip (GatheringPathRenderer)
+        shell: pwsh
+        run: |
+          # DalamudPackager 在 dotnet build 裡就打好 latest.zip（只帶兩段版號），上一步改的 manifest 要再換進包裡。
+          $ErrorActionPreference = 'Stop'
+          $dir = './GatheringPathRenderer/dist/GatheringPathRenderer'
+          $zipPath = (Resolve-Path -LiteralPath "$dir/latest.zip").Path
+          $jsonPath = (Resolve-Path -LiteralPath "$dir/GatheringPathRenderer.json").Path
+          $zip = [System.IO.Compression.ZipFile]::Open($zipPath, 'Update')
+          try {
+            $entry = $zip.GetEntry('GatheringPathRenderer.json')
+            if (-not $entry) { throw "GatheringPathRenderer.json not found in $zipPath" }
+            $entry.Delete()
+            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $jsonPath, 'GatheringPathRenderer.json')
+          } finally { $zip.Dispose() }
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+          try {
+            $reader = [System.IO.StreamReader]::new($zip.GetEntry('GatheringPathRenderer.json').Open())
+            try { $packed = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+          } finally { $zip.Dispose() }
+          if ($packed.AssemblyVersion -ne "$env:VER") { throw "latest.zip manifest AssemblyVersion=$($packed.AssemblyVersion), expected $env:VER" }
+          Write-Host "latest.zip manifest AssemblyVersion=$($packed.AssemblyVersion)"
+      - name: Rename artifact to GatheringPathRenderer.zip
+        shell: pwsh
+        run: |
+          Copy-Item './GatheringPathRenderer/dist/GatheringPathRenderer/latest.zip' -Destination 'GatheringPathRenderer.zip'
+      - name: 帳號痕跡閘門（上傳前；needle 由 secret 提供，讀不到就不放行）
+        shell: pwsh
+        env:
+          LEAK_GUARD_NEEDLE: ${{ secrets.LEAK_GUARD_NEEDLE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.IO.Compression
+          $n = "$env:LEAK_GUARD_NEEDLE".Trim().ToLowerInvariant()
+          if ($n.Length -lt 4 -or $n -cnotmatch '^[a-z0-9_.-]+$') { throw "secret LEAK_GUARD_NEEDLE is empty or malformed; refusing to upload" }
+          $L = [Text.Encoding]::Latin1
+          $cases = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+          [void]$cases.Add($n); [void]$cases.Add($n.Substring(0, 1).ToUpperInvariant() + $n.Substring(1)); [void]$cases.Add($n.ToUpperInvariant())
+          $pats = @(foreach ($c in $cases) { ,@($c, 1); ,@((-join ($c.ToCharArray() | ForEach-Object { [string]$_ + [char]0 })), 2) })
+          $full = [int][Math]::Floor($n.Length / 3) * 3
+          $b64 = @(foreach ($c in $cases) { [Convert]::ToBase64String($L.GetBytes($c.Substring(0, $full))) })
+          function Get-Hits([byte[]]$raw, [int]$depth) {
+            $s = $L.GetString($raw); $h = 0
+            foreach ($p in $pats) {
+              $i = $s.IndexOf($p[0], [StringComparison]::Ordinal)
+              while ($i -ge 0) {
+                if ($i -lt $p[1] -or $s[$i - $p[1]] -notmatch '[A-Za-z0-9_]') { $h++ }
+                $i = $s.IndexOf($p[0], $i + 1, [StringComparison]::Ordinal)
+              }
+            }
+            foreach ($b in $b64) { $i = $s.IndexOf($b, [StringComparison]::Ordinal); while ($i -ge 0) { $h++; $i = $s.IndexOf($b, $i + 1, [StringComparison]::Ordinal) } }
+            if ($depth -lt 2 -and $raw.Length -ge 4 -and $raw[0] -eq 0x50 -and $raw[1] -eq 0x4B -and $raw[2] -eq 3 -and $raw[3] -eq 4) {
+              $za = [IO.Compression.ZipArchive]::new([IO.MemoryStream]::new($raw), [IO.Compression.ZipArchiveMode]::Read)
+              try {
+                foreach ($e in $za.Entries) {
+                  if ($e.Length -le 0 -or $e.Length -gt 300MB) { continue }
+                  $ms = [IO.MemoryStream]::new(); $es = $e.Open()
+                  try { $es.CopyTo($ms) } finally { $es.Dispose() }
+                  $h += Get-Hits $ms.ToArray() ($depth + 1)
+                }
+              } finally { $za.Dispose() }
+            } elseif ($depth -lt 2 -and $raw.Length -ge 2 -and $raw[0] -eq 0x1F -and $raw[1] -eq 0x8B) {
+              $ms = [IO.MemoryStream]::new()
+              $gz = [IO.Compression.GZipStream]::new([IO.MemoryStream]::new($raw), [IO.Compression.CompressionMode]::Decompress)
+              try { $gz.CopyTo($ms) } finally { $gz.Dispose() }
+              $h += Get-Hits $ms.ToArray() ($depth + 1)
+            }
+            return $h
+          }
+          $globs = @('Questionable.zip', 'Questionable/dist/Questionable/Questionable.json', 'GatheringPathRenderer.zip', 'GatheringPathRenderer/dist/GatheringPathRenderer/GatheringPathRenderer.json')
+          $root = (Get-Location).Path
+          $rxs = @(foreach ($g in $globs) { '^' + [Regex]::Escape($g.Replace('\', '/')).Replace('\*\*/', '(?:.*/)?').Replace('\*\*', '.*').Replace('\*', '[^/]*').Replace('\?', '[^/]') + '$' })
+          $files = @(Get-ChildItem -LiteralPath $root -Recurse -File -Force | ForEach-Object {
+            $rel = $_.FullName.Substring($root.Length).TrimStart([char[]]'\/').Replace('\', '/')
+            if ($rel -notmatch '(^|/)\.git/' -and @($rxs | Where-Object { $rel -match $_ }).Count -gt 0) { $_.FullName }
+          })
+          if ($files.Count -eq 0) { throw 'leak guard matched no release files; refusing to upload' }
+          $bad = 0
+          foreach ($f in $files) {
+            $c = Get-Hits ([IO.File]::ReadAllBytes($f)) 0
+            if ($c -gt 0) { $bad++; Write-Host "::error::leak guard hit: $([IO.Path]::GetFileName($f)) real=$c" }
+          }
+          if ($bad -gt 0) { throw "leak guard blocked $bad file(s)" }
+          Write-Host "leak guard clean: $($files.Count) file(s)"
+      - name: Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          path: ~/.nuget/packages
-          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', '**/packages.lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-nuget-
-
-      - name: Download and setup Dalamud
-        run: |
-          echo "Downloading Dalamud..."
-          wget -q https://goatcorp.github.io/dalamud-distrib/stg/latest.zip -O dalamud.zip
-          unzip -q dalamud.zip -d .dalamud
-          echo "DALAMUD_HOME=$PWD/.dalamud/" >> $GITHUB_ENV
-
-      - name: Restore NuGet packages
-        run: dotnet restore /p:Configuration=Release --packages .nuget
-
-      - name: Build Project
-        run: |
-          dotnet build Questionable/Questionable.csproj \
-          -c Release \
-          -f net10.0-windows \
-          -p:DalamudLibPath=$DALAMUD_HOME \
-          --source $PWD/.nuget
-
-      - name: Prepare artifacts
-        run: |
-          mkdir -p release
-          if [ -f "Questionable/dist/Questionable/latest.zip" ]; then
-            cp "Questionable/dist/Questionable/latest.zip" "release/latest.zip"
-          else
-            echo "Warning: latest.zip not found"
-          fi
-          
-          if [ -f "Questionable/dist/Questionable/Questionable.json" ]; then
-            cp "Questionable/dist/Questionable/Questionable.json" "release/Questionable.json"
-          else
-            echo "Warning: Questionable.json not found"
-          fi
-          ls -la release/
-
-      - name: Generate checksums
-        run: |
-          cd release
-          for file in *; do
-            if [ -f "$file" ]; then
-              sha256sum "$file" > "$file.sha256"
-            fi
-          done
-
-      - name: Create and push tag
-        run: |
-          TAG="v${VERSION}"
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
-          
-          # Delete tag if it exists (for force release)
-          if [ "${{ needs.detect-version-change.outputs.tag-exists }}" = "true" ]; then
-            echo "Deleting existing tag $TAG"
-            git tag -d $TAG || true
-            git push origin :refs/tags/$TAG || true
-          fi
-          
-          git tag $TAG -m "Release version ${VERSION}"
-          git push origin $TAG
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ env.VERSION }}
-          name: "Questionable v${{ env.VERSION }}"
-          body: |
-            ## Questionable v${{ env.VERSION }}
-            
-            This release was automatically created following a version bump.
-            
-            ### Changes in this release
-            ${{ steps.changelog.outputs.changelog }}
-            
-            ### Installation Files
-            - `latest.zip` - **Plugin archive for installation**
-            - `Questionable.json` - Plugin manifest
-            - `*.sha256` - Checksums for verification
+          tag_name: ${{ github.ref_name }}
+          name: Release ${{ github.ref_name }}
           files: |
-            release/*
-          draft: false
-          prerelease: ${{ needs.detect-version-change.outputs.testing }}
+            Questionable.zip
+            Questionable/dist/Questionable/Questionable.json
+            GatheringPathRenderer.zip
+            GatheringPathRenderer/dist/GatheringPathRenderer/GatheringPathRenderer.json
+          generate_release_notes: true
 
-      - name: Publish Version
-        uses: PunishXIV/dynamis-action@v1
-        id: dynamis
-        with:
-          plugin_id: 94
-          internal_name: 'Questionable'
-          version_number: ${{ env.VERSION }}
-          path: 'release/latest.zip'
-          type: ${{ needs.detect-version-change.outputs.branch }}
-          dalamud_version: '15'
-          changelog: ${{ steps.changelog.outputs.changelog }}
-        env:
-          PUBLISHER_KEY: ${{ secrets.PUBLISHER_KEY }}
+# 2026-08-16: repo 重建後 workflow_dispatch-only workflow 未被 Actions 重新註冊,touch 本檔強制重掃
+# 2026-09-03: repo 再次重建(下架重推斷開外來 fork),workflow 同樣未自動註冊,touch 本檔重掃
 
-      - name: Github Releases To Discord
-        uses: cstuder/apprise-ga@master
-        env:
-          APPRISE_URL: "${{ secrets.APPRISE_URL }}&url=https://github.com/PunishXIV/Questionable/releases/tag/v${{ env.VERSION }}"
-        with:
-          title: Questionable v${{ env.VERSION }}
-          message: ${{ steps.changelog.outputs.changelog }}
-
-  # test-cn:
-  #   needs: detect-version-change
-  #   if: ${{ needs.detect-version-change.outputs.testing }} == 'true'
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - name: Checkout Repository
-  #       uses: actions/checkout@v4
-  #       with:
-  #         submodules: recursive
-
-  #     - name: Set up .NET
-  #       uses: actions/setup-dotnet@v3
-  #       with:
-  #         dotnet-version: 9.0.x
-
-  #     - name: Cache NuGet packages
-  #       uses: actions/cache@v4
-  #       with:
-  #         path: ~/.nuget/packages
-  #         key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', '**/packages.lock.json') }}
-  #         restore-keys: |
-  #           ${{ runner.os }}-nuget-
-
-  #     - name: Download and setup Dalamud
-  #       run: |
-  #         echo "Downloading Dalamud..."
-  #         wget -q https://ottercorp.github.io/dalamud-distrib/stg/latest.zip -O dalamud.zip
-  #         unzip -q dalamud.zip -d .dalamud
-  #         echo "DALAMUD_HOME=$PWD/.dalamud/" >> $GITHUB_ENV
-
-  #     - name: Restore NuGet packages
-  #       run: dotnet restore /p:Configuration=Release --packages .nuget
-
-  #     - name: Build Project
-  #       run: |
-  #         dotnet build Questionable/Questionable.csproj \
-  #         -c Release \
-  #         -f net10.0-windows \
-  #         -p:DalamudLibPath=$DALAMUD_HOME \
-  #         --source $PWD/.nuget
-
-  # update-pluginmaster:
-  #   needs: build-and-release
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - name: Checkout Repository
-  #       uses: actions/checkout@v4
-  #       with:
-  #         ref: dlmd
-
-  #     - name: Set up Python 3.11
-  #       uses: actions/setup-python@v6
-  #       with:
-  #         python-version: '3.11'
-  #         cache: 'pip'
-
-  #     - name: Generate and push pluginmaster
-  #       run: |
-  #         pip install -r requirements.txt
-  #         python3 .github/gen_pluginmaster.py
-  #         git config --local user.email "action@github.com"
-  #         git config --local user.name "GitHub Action"
-  #         git add pluginmaster.json
-  #         git commit -a -m "Update pluginmaster"
-  #         git push origin dlmd
+# workflow re-registration trigger 2026-09-16T11:28:33Z
+# workflow re-registration trigger 2026-09-16T19:58:49Z
+# workflow re-registration trigger 2026-10-26T19:27:22Z

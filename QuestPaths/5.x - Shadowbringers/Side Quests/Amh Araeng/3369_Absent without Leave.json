@@ -1,0 +1,103 @@
+{
+  "$schema": "https://qstxiv.github.io/schema/quest-v1.json",
+  "Author": "Censored",
+  "QuestSequence": [
+    {
+      "Sequence": 0,
+      "Steps": [
+        {
+          "DataId": 1027938,
+          "Position": {
+            "X": 412.589,
+            "Y": -28.671,
+            "Z": 273.64
+          },
+          "TerritoryId": 815,
+          "InteractionType": "AcceptQuest"
+        }
+      ]
+    },
+    {
+      "Sequence": 1,
+      "Steps": [
+        {
+          "DataId": 1030645,
+          "Position": {
+            "X": 362.797,
+            "Y": -65.9309,
+            "Z": 541.327
+          },
+          "TerritoryId": 815,
+          "InteractionType": "Interact"
+        }
+      ]
+    },
+    {
+      "Sequence": 2,
+      "Steps": [
+        {
+          "DataId": 1030646,
+          "Position": {
+            "X": 603.876,
+            "Y": -61.2255,
+            "Z": 383.474
+          },
+          "TerritoryId": 815,
+          "InteractionType": "Interact"
+        }
+      ]
+    },
+    {
+      "Sequence": 3,
+      "Steps": [
+        {
+          "DataId": 1030647,
+          "Position": {
+            "X": 552.3003,
+            "Y": -53.11664,
+            "Z": 177.5387
+          },
+          "TerritoryId": 815,
+          "InteractionType": "Interact"
+        }
+      ]
+    },
+    {
+      "Sequence": 4,
+      "Steps": [
+        {
+          "DataId": 1030645,
+          "Position": {
+            "X": 362.7832,
+            "Y": -65.926895,
+            "Z": 541.3137
+          },
+          "TerritoryId": 815,
+          "InteractionType": "Interact",
+          "DialogueChoices": [
+            {
+              "Type": "List",
+              "Prompt": "TEXT_LUCKZA027_03369_Q1_000_000",
+              "Answer": "TEXT_LUCKZA027_03369_A1_000_001"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "Sequence": 255,
+      "Steps": [
+        {
+          "DataId": 1027938,
+          "Position": {
+            "X": 412.589,
+            "Y": -28.671,
+            "Z": 273.64
+          },
+          "TerritoryId": 815,
+          "InteractionType": "CompleteQuest"
+        }
+      ]
+    }
+  ]
+}

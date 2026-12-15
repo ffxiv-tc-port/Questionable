@@ -15,6 +15,7 @@ internal interface ITaskExecutor
 
     bool WasInterrupted();
 
+    /// <summary>只在 Start 回 true 之後呼叫（<see cref="ILastTask"/> 與 Gather.SkipMarker 例外，不看回傳值）。</summary>
     ETaskResult Update();
 }
 

@@ -77,10 +77,24 @@ public static class Utils
         return jsonSchemaFiles.Where(x => x != null).Cast<AdditionalText>().ToList();
     }
 
+    private static readonly Uri[] KnownDataSchemas =
+    [
+        new("https://qstxiv.github.io/schema/quest-v1.json"),
+        new("https://qstxiv.github.io/schema/gatheringlocation-v1.json"),
+    ];
+
+    /// <param name="unrecognizedSchema">
+    /// 非 null 時，<c>$schema</c> 缺少或不是任何產生器認得的格式（例：quest-v2）的檔各報一則。
+    /// 另一個產生器的格式不報：兩個產生器會看到同一批 AdditionalFiles。
+    /// </param>
+    /// <param name="duplicateId">非 null 時，編號跟前面某個檔重複的檔各報一則（照舊兩個都產生，載入時後者蓋前者）。</param>
+    /// <param name="missingId">非 null 時，檔名沒有「編號_」前綴、而 <c>$schema</c> 是這個產生器格式的檔各報一則（照舊略過）。</param>
     public static IEnumerable<(T, JsonNode)> GetAdditionalFiles<T>(GeneratorExecutionContext context,
         List<AdditionalText> jsonSchemaFiles, JsonSchema jsonSchema, DiagnosticDescriptor invalidJson,
-        Func<string, T> idParser)
+        Func<string, T> idParser, DiagnosticDescriptor? unrecognizedSchema = null,
+        DiagnosticDescriptor? duplicateId = null, DiagnosticDescriptor? missingId = null)
     {
+        Dictionary<T, string> seenIds = new();
         foreach (var additionalFile in context.AdditionalFiles)
         {
             if (additionalFile == null || jsonSchemaFiles.Contains(additionalFile))
@@ -91,7 +105,11 @@ public static class Utils
 
             string name = Path.GetFileName(additionalFile.Path);
             if (!name.Contains("_"))
+            {
+                if (missingId != null && HasSchema(additionalFile, jsonSchema))
+                    context.ReportDiagnostic(Diagnostic.Create(missingId, null, name));
                 continue;
+            }
 
             T id = idParser(name.Substring(0, name.IndexOf('_')));
 
@@ -104,15 +122,26 @@ public static class Utils
                 continue;
 
             string? schemaLocation = node["$schema"]?.GetValue<string?>();
-            if (schemaLocation == null || new Uri(schemaLocation) != jsonSchema.GetId())
+            Uri? schemaUri = null;
+            if (schemaLocation == null || !Uri.TryCreate(schemaLocation, UriKind.Absolute, out schemaUri) ||
+                schemaUri != jsonSchema.GetId())
+            {
+                if (unrecognizedSchema != null && (schemaUri == null || !KnownDataSchemas.Contains(schemaUri)))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(unrecognizedSchema, null, name,
+                        schemaLocation ?? "(none)"));
+                }
+
                 continue;
+            }
 
             var evaluationResult = jsonSchema.Evaluate(node, new EvaluationOptions
             {
                 Culture = CultureInfo.InvariantCulture,
                 OutputFormat = OutputFormat.List,
             });
-            if (evaluationResult.HasErrors)
+            // HasErrors 只看根節點；List 輸出的巢狀錯誤在 Details，要用 IsValid 才看得到
+            if (!evaluationResult.IsValid)
             {
                 var error = Diagnostic.Create(invalidJson,
                     null,
@@ -121,7 +150,33 @@ public static class Utils
                 continue;
             }
 
+            if (seenIds.TryGetValue(id, out string? firstName))
+            {
+                if (duplicateId != null)
+                    context.ReportDiagnostic(Diagnostic.Create(duplicateId, null, name, firstName));
+            }
+            else
+            {
+                seenIds.Add(id, name);
+            }
+
             yield return (id, node);
+        }
+    }
+
+    private static bool HasSchema(AdditionalText file, JsonSchema jsonSchema)
+    {
+        try
+        {
+            string? text = file.GetText()?.ToString();
+            JsonNode? node = text == null ? null : JsonNode.Parse(text);
+            string? schemaLocation = node?["$schema"]?.GetValue<string?>();
+            return schemaLocation != null && Uri.TryCreate(schemaLocation, UriKind.Absolute, out Uri? uri) &&
+                   uri == jsonSchema.GetId();
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 

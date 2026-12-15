@@ -1,6 +1,7 @@
 ﻿using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using ECommons.ExcelServices;
+using Lumina.Excel;
 using Lumina.Excel.Sheets;
 using Questionable.Model;
 using Questionable.Model.Questing;
@@ -83,16 +84,20 @@ internal sealed class QuestData
         [new(3248), new(3272), new(3278), new(3628)];
 
     private readonly Dictionary<ElementId, IQuestInfo> _quests;
+    private readonly HashSet<byte> _knownAlliedSocieties;
     private readonly IPluginLog? _pluginLog;
 
     public QuestData(IDataManager dataManager, ClassJobUtils classJobUtils, IPluginLog? pluginLog = null)
     {
         _pluginLog = pluginLog;
+
+        // 本建構子裡寫死的列號／任務編號查不到時只略過那一項並記 Warning，不讓插件載入失敗（改版後表可能缺列）。
+        ExcelSheet<Quest> questSheet = dataManager.GetExcelSheet<Quest>();
         JournalGenreOverrides journalGenreOverrides = new()
         {
-            ARelicRebornQuests = dataManager.GetExcelSheet<Quest>().GetRow(65742).JournalGenre.RowId,
-            RadzAtHanSideQuests = dataManager.GetExcelSheet<Quest>().GetRow(69805).JournalGenre.RowId,
-            ThavnairSideQuests = dataManager.GetExcelSheet<Quest>().GetRow(70025).JournalGenre.RowId
+            ARelicRebornQuests = GetJournalGenreOverride(questSheet, 65742),
+            RadzAtHanSideQuests = GetJournalGenreOverride(questSheet, 69805),
+            ThavnairSideQuests = GetJournalGenreOverride(questSheet, 70025)
         };
 
         Dictionary<uint, uint> questChapters =
@@ -103,7 +108,12 @@ internal sealed class QuestData
         Dictionary<uint, byte> startingCities = [];
         for(byte redoChapter = 1; redoChapter <= 3; ++redoChapter)
         {
-            QuestRedo questRedo = dataManager.GetExcelSheet<QuestRedo>().GetRow(redoChapter);
+            if (dataManager.GetExcelSheet<QuestRedo>().GetRowOrDefault(redoChapter) is not { } questRedo)
+            {
+                WarnMissing($"QuestRedo 第 {redoChapter} 列", "該主城的起始任務不標記起始城市");
+                continue;
+            }
+
             foreach(QuestRedo.QuestRedoParamStruct quest in questRedo.QuestRedoParam.Where(x => x.Quest.IsValid))
             {
                 startingCities[quest.Quest.RowId] = redoChapter;
@@ -148,7 +158,15 @@ internal sealed class QuestData
         quests.Add(new UnlockLinkQuestInfo(new(568), "Patch 7.3 Fantasia", 1052475));
 
         _quests = quests.ToDictionary(x => x.QuestId, x => x);
+        _knownAlliedSocieties = quests.Select(x => x.QuestId).OfType<AlliedSocietyDailyId>()
+            .Select(x => x.AlliedSociety).ToHashSet();
 
+        AddPreviousQuest(new(1091), new(343)); // ifrit
+        AddPreviousQuest(new(1092), new(857)); // titan
+        AddPreviousQuest(new(1095), new(519)); // garuda
+        AddPreviousQuest(new(2898), new(2922));
+        AddPreviousQuest(new(5008), new(4933));
+        AddPreviousQuest(new(5012), new(4959));
         // workaround because the game doesn't require completion of the CT questline through normal means
         AddPreviousQuest(new(425), new(495));
 
@@ -264,21 +282,21 @@ internal sealed class QuestData
             [107, 111, 112, 122, 663, 475, 472, 476, 470, 473, 474, 477, 486, 478, 479, 59, 400, 401, 693, 405];
         foreach(ushort questId in limsaSideQuests)
         {
-            ((QuestInfo)_quests[new QuestId(questId)]).StartingCity = 1;
+            SetStartingCity(questId, 1);
         }
 
         ushort[] gridaniaQuests =
             [39, 1, 32, 34, 37, 172, 127, 130, 60, 220, 378];
         foreach(ushort questId in gridaniaQuests)
         {
-            ((QuestInfo)_quests[new QuestId(questId)]).StartingCity = 2;
+            SetStartingCity(questId, 2);
         }
 
         ushort[] uldahSideQuests =
             [594, 389, 390, 321, 304, 322, 388, 308, 326, 58, 687, 341, 504, 531, 506, 530, 573, 342, 505];
         foreach(ushort questId in uldahSideQuests)
         {
-            ((QuestInfo)_quests[new QuestId(questId)]).StartingCity = 3;
+            SetStartingCity(questId, 3);
         }
 
         // follow-up quests to picking a GC
@@ -288,8 +306,16 @@ internal sealed class QuestData
             .Cast<QuestInfo>()
             .ToList();
 
+        // 先收齊所有主線任務的前置任務再逐一查，不做主線×主線兩兩比對（每對都要裝箱一個列舉器）。
+        HashSet<ElementId> mainScenarioPreviousQuests = [];
+        foreach(QuestInfo mainScenarioQuest in MainScenarioQuests)
+        {
+            foreach(PreviousQuestInfo previousQuest in mainScenarioQuest.PreviousQuests)
+                mainScenarioPreviousQuests.Add(previousQuest.QuestId);
+        }
+
         LastMainScenarioQuestId = MainScenarioQuests
-            .Where(x => !MainScenarioQuests.Any(y => y.PreviousQuests.Any(z => z.QuestId == x.QuestId)))
+            .Where(x => !mainScenarioPreviousQuests.Contains(x.QuestId))
             .Select(x => (QuestId)x.QuestId)
             .FirstOrDefault() ?? new QuestId(0);
         RedeemableItems = quests.Where(x => x is QuestInfo)
@@ -318,9 +344,42 @@ internal sealed class QuestData
         QuestId[] questIds = [new(683), new(684), new(685)];
         foreach(QuestId questId in questIds)
         {
-            QuestInfo quest = (QuestInfo)_quests[questId];
+            if (!_quests.TryGetValue(questId, out IQuestInfo? info) || info is not QuestInfo quest)
+            {
+                WarnMissing($"任務 {questId.Value}", "不加上大國防聯軍後續任務的互斥鎖");
+                continue;
+            }
+
             quest.AddQuestLocks(EQuestJoin.AtLeastOne, questIds.Where(x => x != questId).ToArray());
         }
+    }
+
+    private uint? GetJournalGenreOverride(ExcelSheet<Quest> questSheet, uint rowId)
+    {
+        if (questSheet.GetRowOrDefault(rowId) is { } quest)
+        {
+            return quest.JournalGenre.RowId;
+        }
+
+        WarnMissing($"Quest 第 {rowId} 列", "對應任務改用自己的日誌分類");
+        return null;
+    }
+
+    private void SetStartingCity(ushort questId, byte startingCity)
+    {
+        if (_quests.TryGetValue(new QuestId(questId), out IQuestInfo? info) && info is QuestInfo questInfo)
+        {
+            questInfo.StartingCity = startingCity;
+        }
+        else
+        {
+            WarnMissing($"任務 {questId}", "不標記起始城市");
+        }
+    }
+
+    private void WarnMissing(string what, string consequence)
+    {
+        _pluginLog?.Warning("任務資料缺少寫死引用的 {What}，{Consequence}（遊戲資料可能已改版）", what, consequence);
     }
 
     public IQuestInfo GetQuestInfo(ElementId elementId)
@@ -332,6 +391,19 @@ internal sealed class QuestData
     {
         return _quests.TryGetValue(elementId, out questInfo);
     }
+
+    /// <summary>
+    /// 這個 id 的種類以本客戶端的表為準（任務、老主顧交易），而表裡沒有它：落後國際服的地區尚未開放的內容。
+    /// 對它走 <see cref="GetQuestInfo"/>（含 QuestFunctions 的鎖定判定）會擲例外，呼叫端要先用這支擋在入口。
+    /// </summary>
+    /// <remarks>聯盟部族日常與解鎖連結不在表內也有既定判定，不算在內。</remarks>
+    public bool IsMissingFromSheet(ElementId elementId)
+    {
+        return (elementId is QuestId or SatisfactionSupplyNpcId) && !_quests.ContainsKey(elementId);
+    }
+
+    /// <summary>本客戶端 BeastTribe 表裡的友好部族編號，篩選與建友好部族日常項目時相同（RowId &gt; 0 且名稱非空）。</summary>
+    public bool IsKnownAlliedSociety(byte alliedSociety) => _knownAlliedSocieties.Contains(alliedSociety);
 
     public List<IQuestInfo> GetAllByIssuerDataId(uint targetId)
     {
@@ -464,45 +536,56 @@ internal sealed class QuestData
             .ToList();
     }
 
+    // Starting as another class gives "So you want to be a XX", "Way of the XX" (depends on it) and "My First XX";
+    // starting with this class gives "Way of the XX" (no preconditions). The level 10 quests differ as well.
+    private static readonly (Job Class, ushort[] LockedIfStartingClass, ushort[] LockedOtherwise)[] StartingClassQuests =
+    [
+        (Job.GLA, [177, 285, 286, 288], [253, 261]),
+        (Job.PGL, [178, 532, 553, 698], [533, 555]),
+        (Job.MRD, [179, 310, 312, 315], [311, 314]),
+        (Job.LNC, [180, 132, 218, 143], [23, 35]),
+        (Job.ARC, [181, 131, 219, 134], [21, 67]),
+        (Job.CNJ, [182, 133, 211, 147], [22, 91]),
+        (Job.THM, [183, 344, 346, 349], [345, 348]),
+        (Job.ACN, [451, 452, 454, 457], [453, 456])
+    ];
+
+    private static unsafe Job GetStartingClass() => (Job)PlayerState.Instance()->FirstClass;
+
     public List<QuestId> GetLockedClassQuests()
     {
-        Job startingClass;
-        unsafe
-        {
-            PlayerState* playerState = PlayerState.Instance();
-            if (playerState != null)
-            {
-                startingClass = (Job)playerState->FirstClass;
-            }
-            else
-            {
-                startingClass = Job.ADV;
-            }
-        }
-
+        Job startingClass = GetStartingClass();
         if (startingClass == Job.ADV)
         {
             return [];
         }
 
-        // If you start the game as another class, you get:
-        // - "So you want to be a XX"
-        // - "Way of the XX" (depends on "So you want to be a XX")
-        // - "My First XX"
-        // If you start the game with this class, you get:
-        // - "Way of the XX" (no preconditions)
-        // In both cases, the level 10 quests are different
-        List<List<ushort>> startingClassQuests =
-        [
-            startingClass == Job.GLA ? [177, 285, 286, 288] : [253, 261],
-            startingClass == Job.PGL ? [178, 532, 553, 698] : [533, 555],
-            startingClass == Job.MRD ? [179, 310, 312, 315] : [311, 314],
-            startingClass == Job.LNC ? [180, 132, 218, 143] : [23, 35],
-            startingClass == Job.ARC ? [181, 131, 219, 134] : [21, 67],
-            startingClass == Job.CNJ ? [182, 133, 211, 147] : [22, 91],
-            startingClass == Job.THM ? [183, 344, 346, 349] : [345, 348],
-            startingClass == Job.ACN ? [451, 452, 454, 457] : [453, 456]
-        ];
-        return startingClassQuests.SelectMany(x => x).Select(x => new QuestId(x)).ToList();
+        return StartingClassQuests
+            .SelectMany(x => x.Class == startingClass ? x.LockedIfStartingClass : x.LockedOtherwise)
+            .Select(x => new QuestId(x))
+            .ToList();
+    }
+
+    /// <summary>
+    ///     與 <c>GetLockedClassQuests().Contains(questId)</c> 同結果但不配置：登入時重算任務日誌會對每個任務呼叫一次，
+    ///     決定下一個任務時也會每幀呼叫。輸入只有起始職業（每次現讀，不快取）。
+    /// </summary>
+    public bool IsLockedClassQuest(QuestId questId)
+    {
+        Job startingClass = GetStartingClass();
+        if (startingClass == Job.ADV)
+        {
+            return false;
+        }
+
+        foreach ((Job job, ushort[] lockedIfStartingClass, ushort[] lockedOtherwise) in StartingClassQuests)
+        {
+            if (Array.IndexOf(job == startingClass ? lockedIfStartingClass : lockedOtherwise, questId.Value) >= 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

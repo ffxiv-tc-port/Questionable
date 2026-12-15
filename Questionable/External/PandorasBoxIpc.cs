@@ -42,6 +42,7 @@ internal sealed class PandorasBoxIpc : IDisposable
 
     private bool _loggedIpcError;
     private HashSet<string>? _pausedFeatures;
+    private DateTime _nextPandoraRetryAt = DateTime.MinValue;
 
     public PandorasBoxIpc(IDalamudPluginInterface pluginInterface,
         IFramework framework,
@@ -67,16 +68,23 @@ internal sealed class PandorasBoxIpc : IDisposable
     {
         get
         {
+            // 同 AutomatonIpc.IsAutoSnipeEnabled：設定視窗每幀讀，沒有提供端時先判就不擲例外，回傳值相同。
+            if (!_getFeatureEnabled.HasFunction)
+            {
+                return false;
+            }
+
             try
             {
                 return _getFeatureEnabled.InvokeFunc("Auto Active Time Maneuver") == true;
             }
-            catch(IpcError e)
+            // 建構子也讀這裡：Pandora's Box 自己擲的例外（不是 IpcError）漏出去＝插件載入失敗。
+            catch(Exception e) when (IpcInvoke.IsSafeIpcFailure(e))
             {
                 if (!_loggedIpcError)
                 {
                     _loggedIpcError = true;
-                    _logger.LogWarning(e, "Could not query pandora's box for feature status, probably not installed");
+                    _logger.LogDebug(e, "Pandora's Box IPC is unavailable; the optional integration will be skipped");
                 }
 
                 return false;
@@ -106,7 +114,7 @@ internal sealed class PandorasBoxIpc : IDisposable
 
     private void DisableConflictingFeatures()
     {
-        if (_pausedFeatures != null)
+        if (_pausedFeatures != null || DateTime.UtcNow < _nextPandoraRetryAt)
         {
             return;
         }
@@ -125,7 +133,22 @@ internal sealed class PandorasBoxIpc : IDisposable
                     _logger.LogInformation("Paused Pandora's Box feature: {Feature}", feature);
                 }
             }
-            catch(IpcError e)
+            catch(IpcNotReadyError)
+            {
+                // Pandora's Box 是選配整合且非同步初始化 IPC。
+                // 不要每個 feature 各印一次警告；短暫延遲後重試，
+                // 讓還在啟動中的提供者之後仍能被安全偵測到。
+                _pausedFeatures = null;
+                _nextPandoraRetryAt = DateTime.UtcNow.AddSeconds(1);
+                if (!_loggedIpcError)
+                {
+                    _loggedIpcError = true;
+                    _logger.LogDebug("Pandora's Box IPC is not registered; retrying the optional integration later");
+                }
+
+                return;
+            }
+            catch(Exception e) when (IpcInvoke.IsSafeIpcFailure(e))
             {
                 _logger.LogWarning(e, "Failed to pause Pandora's Box feature: {Feature}", feature);
             }
@@ -146,12 +169,14 @@ internal sealed class PandorasBoxIpc : IDisposable
                 _setFeatureEnabled.InvokeAction(feature, true);
                 _logger.LogInformation("Restored Pandora's Box feature: {Feature}", feature);
             }
-            catch(IpcError e)
+            // Dispose 也走這裡：例外漏出去會中斷其餘服務的 Dispose。
+            catch(Exception e) when (IpcInvoke.IsSafeIpcFailure(e))
             {
                 _logger.LogWarning(e, "Failed to restore Pandora's Box feature: {Feature}", feature);
             }
         }
 
         _pausedFeatures = null;
+        _nextPandoraRetryAt = DateTime.MinValue;
     }
 }

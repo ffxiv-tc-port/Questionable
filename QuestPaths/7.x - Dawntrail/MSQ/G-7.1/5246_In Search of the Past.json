@@ -30,7 +30,8 @@
           },
           "TerritoryId": 1191,
           "InteractionType": "Interact",
-          "AetheryteShortcut": "Heritage Found - The Outskirts"
+          "AetheryteShortcut": "Heritage Found - The Outskirts",
+          "CompletionQuestVariablesFlags": [null,null,null,null,null,64]
         },
         {
           "DataId": 1052204,
@@ -41,7 +42,8 @@
           },
           "TerritoryId": 1191,
           "InteractionType": "Interact",
-          "Fly": true
+          "Fly": true,
+          "CompletionQuestVariablesFlags": [null,null,null,null,null,128]
         },
         {
           "DataId": 1052206,
@@ -52,7 +54,8 @@
           },
           "TerritoryId": 1191,
           "InteractionType": "Interact",
-          "Fly": true
+          "Fly": true,
+          "CompletionQuestVariablesFlags": [null,null,null,null,null,32]
         }
       ]
     },

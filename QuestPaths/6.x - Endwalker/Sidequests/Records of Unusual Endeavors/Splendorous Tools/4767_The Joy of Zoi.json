@@ -1,0 +1,58 @@
+{
+  "$schema": "https://qstxiv.github.io/schema/quest-v1.json",
+  "Author": "Kage",
+  "QuestSequence": [
+    {
+      "Sequence": 0,
+      "Steps": [
+        {
+          "DataId": 1045067,
+          "Position": {
+            "X": -35.1287,
+            "Y": 19.9998,
+            "Z": -172.801
+          },
+          "TerritoryId": 819,
+          "InteractionType": "AcceptQuest",
+          "DialogueChoices": [
+            {
+              "Type": "List",
+              "Prompt": "TEXT_AKTKCT201_04767_Q2_000_000",
+              "Answer": "TEXT_AKTKCT201_04767_A2_000_001"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "Sequence": 1,
+      "Steps": [
+        {
+          "DataId": 1027544,
+          "Position": {
+            "X": 12.985352,
+            "Y": 82.05,
+            "Z": -25.223206
+          },
+          "TerritoryId": 820,
+          "InteractionType": "Interact"
+        }
+      ]
+    },
+    {
+      "Sequence": 255,
+      "Steps": [
+        {
+          "DataId": 1045067,
+          "Position": {
+            "X": -35.1287,
+            "Y": 19.9998,
+            "Z": -172.801
+          },
+          "TerritoryId": 819,
+          "InteractionType": "CompleteQuest"
+        }
+      ]
+    }
+  ]
+}

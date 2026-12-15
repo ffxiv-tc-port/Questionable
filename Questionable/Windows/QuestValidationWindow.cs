@@ -2,9 +2,12 @@
 using Dalamud.Interface;
 using Dalamud.Interface.Colors;
 using Dalamud.Interface.Components;
+using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
+using ECommons.ImGuiMethods;
+using ECommons.LanguageHelpers;
 using FFXIVClientStructs.FFXIV.Common.Math;
 using Questionable.Controller;
 using Questionable.Data;
@@ -31,28 +34,34 @@ internal sealed class QuestValidationWindow : LWindow
         _questController = questController;
         _pluginInterface = pluginInterface;
 
-        Size = new Vector2(600, 200);
         SizeCondition = ImGuiCond.Once;
+    }
+
+    public override void PreDraw()
+    {
+        // 初始與最小尺寸跟字級走；Window 會再乘 GlobalScale，所以先除掉。
+        Size = new System.Numerics.Vector2(600, 200).Scale() / ImGuiHelpers.GlobalScale;
         SizeConstraints = new WindowSizeConstraints
         {
-            MinimumSize = new Vector2(600, 200)
+            MinimumSize = new System.Numerics.Vector2(600, 200).Scale() / ImGuiHelpers.GlobalScale
         };
+        base.PreDraw();
     }
 
     public override void DrawContent()
     {
-        using ImRaii.TableDisposable table = ImRaii.Table("QuestSelection", 5, ImGuiTableFlags.Borders | ImGuiTableFlags.ScrollY);
+        using var table = ImRaii.Table("QuestSelection", 5, ImGuiTableFlags.Borders | ImGuiTableFlags.ScrollY);
         if (!table)
         {
-            ImGui.Text("Not table");
+            ImGui.Text("Not table".Loc());
             return;
         }
 
-        ImGui.TableSetupColumn("Quest", ImGuiTableColumnFlags.WidthFixed, 50);
-        ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthFixed, 200);
-        ImGui.TableSetupColumn("Seq", ImGuiTableColumnFlags.WidthFixed, 30);
-        ImGui.TableSetupColumn("Step", ImGuiTableColumnFlags.WidthFixed, 30);
-        ImGui.TableSetupColumn("Issue", ImGuiTableColumnFlags.None, 200);
+        ImGui.TableSetupColumn("Quest".Loc(), ImGuiTableColumnFlags.WidthFixed, 50f.Scale());
+        ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthFixed, 200f.Scale());
+        ImGui.TableSetupColumn("Seq".Loc(), ImGuiTableColumnFlags.WidthFixed, 30f.Scale());
+        ImGui.TableSetupColumn("Step".Loc(), ImGuiTableColumnFlags.WidthFixed, 30f.Scale());
+        ImGui.TableSetupColumn("Issue".Loc(), ImGuiTableColumnFlags.None, 200);
         ImGui.TableHeadersRow();
 
         foreach(ValidationIssue validationIssue in _questValidator.Issues)
@@ -69,7 +78,7 @@ internal sealed class QuestValidationWindow : LWindow
                     bool copy = ImGuiComponents.IconButton(FontAwesomeIcon.Copy);
                     if (ImGui.IsItemHovered())
                     {
-                        ImGui.SetTooltip("Copy as file name");
+                        ImGui.SetTooltip("Copy as file name".Loc());
                     }
                     if (copy)
                     {
@@ -80,7 +89,7 @@ internal sealed class QuestValidationWindow : LWindow
                     bool sim = ImGuiComponents.IconButton(FontAwesomeIcon.Play, new(16));
                     if (ImGui.IsItemHovered())
                     {
-                        ImGui.SetTooltip("Simulate quest");
+                        ImGui.SetTooltip("Simulate quest".Loc());
                     }
                     if (sim)
                     {
@@ -113,12 +122,12 @@ internal sealed class QuestValidationWindow : LWindow
                 {
                     if (validationIssue.Severity == EIssueSeverity.Error)
                     {
-                        using ImRaii.ColorDisposable color = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudRed);
+                        using var color = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudRed);
                         ImGui.TextUnformatted(FontAwesomeIcon.ExclamationTriangle.ToIconString());
                     }
                     else
                     {
-                        using ImRaii.ColorDisposable color = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.ParsedBlue);
+                        using var color = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.ParsedBlue);
                         ImGui.TextUnformatted(FontAwesomeIcon.InfoCircle.ToIconString());
                     }
                 }

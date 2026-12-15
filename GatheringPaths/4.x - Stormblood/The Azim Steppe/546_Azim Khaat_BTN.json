@@ -1,5 +1,5 @@
 {
-  "schema": "https://qstxiv.github.io/schema/gatheringlocation-v1.json",
+  "$schema": "https://qstxiv.github.io/schema/gatheringlocation-v1.json",
   "Author": "Theo",
   "Steps": [
     {

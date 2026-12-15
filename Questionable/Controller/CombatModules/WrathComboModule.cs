@@ -1,238 +1,105 @@
-﻿#region
-
 using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc;
+using Dalamud.Plugin.Services;
+using ECommons.LanguageHelpers;
 using Microsoft.Extensions.Logging;
-using Questionable.Controller.Steps;
 using System;
-using System.Data;
 using System.Linq;
-using WrathCombo.API;
-using WrathCombo.API.Enum;
-using WrathCombo.API.Extension;
-using WrathError = WrathCombo.API.Error;
-
-#endregion
-
 namespace Questionable.Controller.CombatModules;
 
+/// <summary>
+/// 用 WrathCombo 的自動循環打任務怪；選目標與靠近照舊由 <see cref="CombatController"/> 做。
+/// </summary>
+/// <remarks>
+/// 本檔契約：只在框架執行緒呼叫。租約只在一場戰鬥期間持有（Start 拿、Stop 交還），
+/// 只交還自己拿到的那一把；拿不到或 WrathCombo 不接受＝這場不接手，聊天欄說一次原因。
+/// 端點簽章逐字對 WrathCombo <c>Services/IPC/Provider.cs</c>；改簽章要換端點名，不可同名改型別。
+/// </remarks>
 internal sealed class WrathComboModule : ICombatModule, IDisposable
 {
-    private const string CallbackPrefix = "Questionable$Wrath";
-    private readonly ICallGateProvider<int, string, object> _callback;
-    private readonly Configuration _configuration;
+    internal const string WrathInternalName = "WrathCombo";
+    internal const string RegisterForLeaseEndpoint = "WrathCombo.RegisterForLease";
+    internal const string SetAutoRotationStateEndpoint = "WrathCombo.SetAutoRotationState";
+    internal const string SetCurrentJobAutoRotationReadyEndpoint = "WrathCombo.SetCurrentJobAutoRotationReady";
+    internal const string ReleaseControlEndpoint = "WrathCombo.ReleaseControl";
+    private const string LeaseDisplayName = "Questionable";
 
     private readonly ILogger<WrathComboModule> _logger;
+    private readonly IDalamudPluginInterface _pluginInterface;
+    private readonly Configuration _configuration;
+    private readonly IChatGui _chatGui;
 
-    private Guid? _lease;
+    private readonly ICallGateSubscriber<string, string, Guid?> _registerForLease;
+    private readonly ICallGateSubscriber<Guid, bool, WrathSetResult> _setAutoRotationState;
+    private readonly ICallGateSubscriber<Guid, WrathSetResult> _setCurrentJobAutoRotationReady;
+    private readonly ICallGateSubscriber<Guid, object> _releaseControl;
 
-    public WrathComboModule(ILogger<WrathComboModule> logger,
+    private readonly WrathLeaseSession _session;
+
+    /// <summary>上一次說過的退回原因；WrathCombo 接手成功後清掉，同一原因不重複說。</summary>
+    private string? _lastFallbackNotice;
+
+    public WrathComboModule(
+        ILogger<WrathComboModule> logger,
+        IDalamudPluginInterface pluginInterface,
         Configuration configuration,
-        IDalamudPluginInterface pluginInterface)
+        IChatGui chatGui)
     {
         _logger = logger;
+        _pluginInterface = pluginInterface;
         _configuration = configuration;
+        _chatGui = chatGui;
 
-        _callback =
-            pluginInterface.GetIpcProvider<int, string, object>(
-                $"{CallbackPrefix}.WrathComboCallback");
-        _callback.RegisterAction(Callback);
+        _registerForLease = pluginInterface.GetIpcSubscriber<string, string, Guid?>(RegisterForLeaseEndpoint);
+        _setAutoRotationState =
+            pluginInterface.GetIpcSubscriber<Guid, bool, WrathSetResult>(SetAutoRotationStateEndpoint);
+        _setCurrentJobAutoRotationReady =
+            pluginInterface.GetIpcSubscriber<Guid, WrathSetResult>(SetCurrentJobAutoRotationReadyEndpoint);
+        _releaseControl = pluginInterface.GetIpcSubscriber<Guid, object>(ReleaseControlEndpoint);
+
+        _session = new WrathLeaseSession(Register, SetAutoRotation, SetJobReady, Release);
     }
 
     public bool CanHandleFight(CombatController.CombatData combatData)
     {
-        if (_configuration.General.CombatModule !=
-            Configuration.ECombatModule.WrathCombo)
-        {
-            return false;
-        }
-
-        try
-        {
-            WrathIPCWrapper.Test();
-            if (!WrathIPCWrapper.IPCReady())
-            {
-                throw new EvaluateException("WrathCombo IPC not ready");
-            }
-            return true;
-        }
-        catch(WrathError.Exception e) when(e is WrathError.APIBehindException or
-            WrathError.UninitializedException)
-        {
-            _logger.LogWarning(e, "Problem with WrathCombo.API usage. " +
-                                  "Please report to Questionable or Wrath team.");
-        }
-        catch(EvaluateException e)
-        {
-            _logger.LogWarning(e, "Problem with WrathCombo usage. " +
-                                  "Please report to Wrath team.");
-        }
-        catch(Exception)
-        {
-            // Ignore
-        }
-
-        return false;
+        return WrathComboRules.CanHandleFight(_configuration.General.CombatModule, IsWrathLoaded);
     }
 
     public bool Start(CombatController.CombatData combatData)
     {
-        try
+        WrathStartOutcome outcome = _session.Start(out WrathSetResult detail);
+        if (outcome == WrathStartOutcome.Started)
         {
-            _lease = WrathIPCWrapper.RegisterForLeaseWithCallback(
-                "Questionable",
-                "Questionable",
-                CallbackPrefix);
-
-            if (!_lease.HasValue)
-            {
-                _logger.LogError("Problem with WrathCombo leasing. " +
-                                 "Please report to Questionable or Wrath team.");
-                return false;
-            }
-
-            SetResult autoRotationSet = WrathIPCWrapper
-                .SetAutoRotationState(_lease.Value);
-            if (!autoRotationSet.IsSuccess())
-            {
-                _logger.LogError("Unable to set Wrath's Auto Rotation state");
-                Stop();
-                return false;
-            }
-
-            SetResult currentJobSetForAutoRotation = WrathIPCWrapper
-                .SetCurrentJobAutoRotationReady(_lease.Value);
-            if (!currentJobSetForAutoRotation.IsSuccess())
-            {
-                _logger.LogError("Unable to set Wrath to be Auto Rotation-ready");
-                Stop();
-                return false;
-            }
-
-            // Make Wrath Work
-            SetResult targetingMode = WrathIPCWrapper
-                .SetAutoRotationConfigState(_lease.Value,
-                    AutoRotationConfigOption.DPSRotationMode,
-                    DPSRotationMode.Manual);
-            SetResult healerRotationMode = WrathIPCWrapper
-                .SetAutoRotationConfigState(_lease.Value,
-                    AutoRotationConfigOption.HealerRotationMode,
-                    HealerRotationMode.Lowest_Current);
-            SetResult healerMagicTargeting = WrathIPCWrapper
-                .SetAutoRotationConfigState(_lease.Value,
-                    AutoRotationConfigOption.HealerAlwaysHardTarget,
-                    false);
-            SetResult combatOnly = WrathIPCWrapper
-                .SetAutoRotationConfigState(_lease.Value,
-                    AutoRotationConfigOption.InCombatOnly,
-                    false);
-
-            // Make Wrath Work well
-            SetResult includeNPCs = WrathIPCWrapper
-                .SetAutoRotationConfigState(_lease.Value,
-                    AutoRotationConfigOption.IncludeNPCs,
-                    true);
-            SetResult targetCombatOnly = WrathIPCWrapper
-                .SetAutoRotationConfigState(_lease.Value,
-                    AutoRotationConfigOption.OnlyAttackInCombat,
-                    false);
-            SetResult cleanse = WrathIPCWrapper
-                .SetAutoRotationConfigState(_lease.Value,
-                    AutoRotationConfigOption.AutoCleanse,
-                    true);
-
-            // Nice-to-haves
-            SetResult rez = WrathIPCWrapper
-                .SetAutoRotationConfigState(_lease.Value,
-                    AutoRotationConfigOption.AutoRez,
-                    true);
-            SetResult rezAsDPS = WrathIPCWrapper
-                .SetAutoRotationConfigState(_lease.Value,
-                    AutoRotationConfigOption.AutoRezDPSJobs,
-                    true);
-            SetResult kardia = WrathIPCWrapper
-                .SetAutoRotationConfigState(_lease.Value,
-                    AutoRotationConfigOption.ManageKardia,
-                    true);
-            SetResult aoeTargetThreshold = WrathIPCWrapper
-                .SetAutoRotationConfigState(_lease.Value,
-                    AutoRotationConfigOption.DPSAoETargets,
-                    3);
-            SetResult rezNonParty = WrathIPCWrapper
-                .SetAutoRotationConfigState(_lease.Value,
-                    AutoRotationConfigOption.AutoRezOutOfParty,
-                    false);
-
-            if (!WrathResultExtensions.AllSuccessful(out string failed,
-                ("HealerRotationMode", healerRotationMode),
-                ("DPSRotationMode", targetingMode),
-                ("InCombatOnly", combatOnly),
-                ("IncludeNPCs", includeNPCs),
-                ("OnlyAttackInCombat", targetCombatOnly),
-                ("AutoRez", rez),
-                ("AutoRezDPSJobs", rezAsDPS),
-                ("AutoCleanse", cleanse),
-                ("HealerAlwaysHardTarget", healerMagicTargeting),
-                ("ManageKardia", kardia),
-                ("DPSAoETargets", aoeTargetThreshold),
-                ("AutoRezOutOfParty", rezNonParty)))
-            {
-                _logger.LogError("Unable to configure Wrath Auto Rotation " +
-                                 "settings: {Result}",
-                    string.Join(", ", failed));
-                Stop();
-            }
-
+            _lastFallbackNotice = null;
+            _logger.LogInformation("WrathCombo auto-rotation engaged with lease {Lease}", _session.Lease);
             return true;
         }
-        catch(WrathError.IPCException e)
-        {
-            _logger.LogWarning(e, "Problem with Wrath Combo Setup. " +
-                                  "Please report to Wrath team.");
-        }
-        catch(Exception)
-        {
-            // Ignore
-        }
 
+        string reason = outcome switch
+        {
+            WrathStartOutcome.LeaseRefused =>
+                "Wrath Combo refused to give Questionable control (you may have revoked it in Wrath Combo recently)".Loc(),
+            WrathStartOutcome.AutoRotationRejected => "Wrath Combo did not turn on auto-rotation (??)".Loc(detail),
+            _ => "Wrath Combo could not ready the current job for auto-rotation (??)".Loc(detail),
+        };
+        _logger.LogInformation("WrathCombo combat module not taking over: {Outcome} ({Detail})", outcome, detail);
+        NotifyFallbackOnce(reason);
         return false;
     }
 
     public bool Stop()
     {
-        try
+        if (_session.ReleaseOwn())
         {
-            if (_lease != null)
-            {
-                WrathIPCWrapper.ReleaseControl(_lease.Value);
-            }
-
-            return true;
-        }
-        catch(WrathError.IPCException e)
-        {
-            _logger.LogWarning(e, "Problem with Wrath Combo stopping. " +
-                                  "Please report to Wrath team.");
-        }
-        catch(Exception)
-        {
-            // Ignore
-        }
-        finally
-        {
-            _lease = null;
+            _logger.LogInformation("Released WrathCombo lease");
         }
 
-        return false;
+        return true;
     }
 
     public void Update(IGameObject nextTarget)
     {
-        if (_lease == null)
-        {
-            throw new TaskException("Wrath Combo Lease is cancelled");
-        }
     }
 
     public bool CanAttack(IBattleNpc target)
@@ -242,37 +109,184 @@ internal sealed class WrathComboModule : ICombatModule, IDisposable
 
     public void Dispose()
     {
-        Stop();
-        _callback.UnregisterAction();
+        _session.ReleaseOwn();
     }
 
-    private void Callback(int reason, string additionalInfo)
+    private bool IsWrathLoaded()
     {
-        CancellationReason realReason = (CancellationReason)reason;
-        _logger.LogWarning("WrathCombo IPC Lease Cancelled: {ReasonDescription} " +
-                           "({Reason}; for: {Info})",
-            realReason.Description, realReason.ToString(), additionalInfo);
-        _lease = null;
+        try
+        {
+            return _registerForLease.HasFunction &&
+                   _pluginInterface.InstalledPlugins.Any(x => x.InternalName == WrathInternalName && x.IsLoaded);
+        }
+        catch (Exception e)
+        {
+            _logger.LogInformation(e, "Could not check whether WrathCombo is loaded");
+            return false;
+        }
+    }
+
+    private void NotifyFallbackOnce(string reason)
+    {
+        if (reason == _lastFallbackNotice)
+        {
+            return;
+        }
+
+        _lastFallbackNotice = reason;
+        if (_configuration.Notifications.Enabled)
+        {
+            _chatGui.Print("Wrath Combo is not fighting for Questionable here: ??. Fight yourself or pick another combat module.".Loc(reason),
+                CommandHandler.MessageTag, CommandHandler.TagColor);
+        }
+    }
+
+    /// <summary>IPC 失敗（端點不在、型別對不上、對方擲例外）一律收成「沒做到」，不往外擲。</summary>
+    private T Invoke<T>(string endpoint, Func<T> call, T failed)
+    {
+        try
+        {
+            return call();
+        }
+        catch (Exception e)
+        {
+            _logger.LogInformation(e, "WrathCombo {Endpoint} failed", endpoint);
+            return failed;
+        }
+    }
+
+    private Guid? Register() =>
+        Invoke("RegisterForLease",
+            () => _registerForLease.InvokeFunc(_pluginInterface.InternalName, LeaseDisplayName), null);
+
+    private WrathSetResult SetAutoRotation(Guid lease, bool enabled) =>
+        Invoke("SetAutoRotationState",
+            () => _setAutoRotationState.InvokeFunc(lease, enabled), WrathSetResult.IGNORED);
+
+    private WrathSetResult SetJobReady(Guid lease) =>
+        Invoke("SetCurrentJobAutoRotationReady",
+            () => _setCurrentJobAutoRotationReady.InvokeFunc(lease), WrathSetResult.IGNORED);
+
+    private void Release(Guid lease)
+    {
+        try
+        {
+            _releaseControl.InvokeAction(lease);
+        }
+        catch (Exception e)
+        {
+            // 跟 WrathCombo 同批卸載時對方可能已經不在；租約會隨它卸載一起消失。
+            _logger.LogInformation(e, "WrathCombo ReleaseControl failed");
+        }
     }
 }
 
-internal static class WrathResultExtensions
+/// <summary>數值逐一對 WrathCombo <c>Services/IPC/Enums.cs</c> 的 <c>SetResult</c>。</summary>
+internal enum WrathSetResult
 {
-    public static bool AllSuccessful
-    (out string failedVariableNames,
-        params (string name, SetResult result)[] results)
-    {
-        string[] failed = results
-            .Where(r => !r.result.IsSuccess())
-            .Select(r => r.name)
-            .ToArray();
+    IGNORED = -1,
+    Okay = 0,
+    OkayWorking = 1,
+    IPCDisabled = 10,
+    InvalidLease = 11,
+    BlacklistedLease = 12,
+    Duplicate = 13,
+    PlayerNotAvailable = 14,
+    InvalidConfiguration = 15,
+    InvalidValue = 16,
+}
 
-        failedVariableNames = string.Join(", ", failed);
-        return failed.Length == 0;
+internal enum WrathStartOutcome
+{
+    Started,
+    LeaseRefused,
+    AutoRotationRejected,
+    JobNotReady,
+}
+
+internal static class WrathComboRules
+{
+    /// <summary>沒選 WrathCombo 時不問 <paramref name="isWrathLoaded"/>（列舉已安裝插件會配置）。</summary>
+    public static bool CanHandleFight(Configuration.ECombatModule selected, Func<bool> isWrathLoaded) =>
+        selected == Configuration.ECombatModule.WrathCombo && isWrathLoaded();
+
+    /// <summary>Duplicate＝這把租約已經是這個值，對我們來說等於成功。</summary>
+    public static bool IsAccepted(WrathSetResult result) =>
+        result is WrathSetResult.Okay or WrathSetResult.OkayWorking or WrathSetResult.Duplicate;
+}
+
+/// <summary>
+/// 一場戰鬥的 WrathCombo 租約：拿到、開自動循環、本職業就緒；任何一步不成就交還並回報原因。
+/// </summary>
+/// <remarks>
+/// 不變式：<see cref="Lease"/> 非 null ⇔ 這把是自己拿到、還沒交還的；<see cref="ReleaseOwn"/> 只交還它。
+/// WrathCombo 回 InvalidLease＝它已經收回了，丟掉不交還、重拿一次。
+/// </remarks>
+internal sealed class WrathLeaseSession(
+    Func<Guid?> register,
+    Func<Guid, bool, WrathSetResult> setAutoRotation,
+    Func<Guid, WrathSetResult> setJobReady,
+    Action<Guid> release)
+{
+    public Guid? Lease { get; private set; }
+
+    public WrathStartOutcome Start(out WrathSetResult detail)
+    {
+        for (int attempt = 0; ; ++attempt)
+        {
+            Lease ??= register();
+            if (Lease is not { } lease)
+            {
+                detail = WrathSetResult.IGNORED;
+                return WrathStartOutcome.LeaseRefused;
+            }
+
+            detail = setAutoRotation(lease, true);
+            if (detail == WrathSetResult.InvalidLease && attempt == 0)
+            {
+                Lease = null;
+                continue;
+            }
+
+            if (!WrathComboRules.IsAccepted(detail))
+            {
+                DropOrRelease(detail);
+                return WrathStartOutcome.AutoRotationRejected;
+            }
+
+            detail = setJobReady(lease);
+            if (!WrathComboRules.IsAccepted(detail))
+            {
+                DropOrRelease(detail);
+                return WrathStartOutcome.JobNotReady;
+            }
+
+            return WrathStartOutcome.Started;
+        }
     }
 
-    public static bool IsSuccess(this SetResult result)
+    /// <summary>交還自己手上的租約；沒有就什麼都不做。回是否真的交還了。</summary>
+    public bool ReleaseOwn()
     {
-        return result is SetResult.Okay or SetResult.OkayWorking;
+        if (Lease is not { } lease)
+        {
+            return false;
+        }
+
+        Lease = null;
+        release(lease);
+        return true;
+    }
+
+    private void DropOrRelease(WrathSetResult result)
+    {
+        if (result == WrathSetResult.InvalidLease)
+        {
+            Lease = null;
+        }
+        else
+        {
+            ReleaseOwn();
+        }
     }
 }

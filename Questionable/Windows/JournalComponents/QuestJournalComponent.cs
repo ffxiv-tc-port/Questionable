@@ -1,5 +1,7 @@
 ﻿using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
+using ECommons.ImGuiMethods;
+using ECommons.LanguageHelpers;
 using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Plugin;
@@ -42,25 +44,33 @@ internal sealed class QuestJournalComponent
 
     private List<FilteredSection> _filteredSections = [];
 
+    // 任務名稱與編號都不可變，以物件參照當鍵就不需失效；上限高於全部任務數。
+    private readonly FormattedTextCache<QuestInfo> _questDescriptions =
+        new(static q => $"{q.Name} ({q.QuestId})", 16384, ReferenceEqualityComparer.Instance);
+    private readonly FormattedTextCache<int> _lastCheckedDays = new(static d => $"{d}d", 256);
+    private readonly FormattedTextCache<int> _lastCheckedWeeks = new(static w => $"{w}w", 1024);
+    private readonly FormattedTextCache<uint> _genreMenuNotes = new(static id => $"DrawGenre{id}", 1024);
+    private readonly FormattedTextCache<(int Count, int Total)> _countTexts = new(static k => FormatCount(k.Count, k.Total), 1024);
+
     internal FilterConfiguration Filter { get; } = new();
 
     public void DrawQuests()
     {
-        using ImRaii.TabItemDisposable tab = ImRaii.TabItem("Quests");
+        using var tab = ImRaii.TabItem("Quests".Loc());
         if (!tab)
         {
             return;
         }
 
-        if (ImGui.CollapsingHeader("Explanation"))
+        if (ImGui.CollapsingHeader("Explanation".Loc()))
         {
-            ImGui.Text("The list below contains all quests that appear in your journal.");
-            ImGui.BulletText("'Supported' lists quests that Questionable can do for you");
-            ImGui.BulletText("'Completed' lists quests your current character has completed.");
+            ImGui.Text("The list below contains all quests that appear in your journal.".Loc());
+            ImGui.BulletText("'Supported' lists quests that Questionable can do for you".Loc());
+            ImGui.BulletText("'Completed' lists quests your current character has completed.".Loc());
             ImGui.BulletText(
-                "Not all quests can be completed even if they're listed as available, e.g. starting city quest chains.");
-            ImGui.BulletText("The text in the Supported column indicates the last time a quest path was reported to work perfectly.");
-            ImGui.TextColoredWrapped(ImGuiColors.DalamudYellow, "Quests can be added to Priority Quests, either individually or by group, with the right click menu.");
+                "Not all quests can be completed even if they're listed as available, e.g. starting city quest chains.".Loc());
+            ImGui.BulletText("The text in the Supported column indicates the last time a quest path was reported to work perfectly.".Loc());
+            ImGuiEx.TextWrapped(ImGuiColors.DalamudYellow, "Quests can be added to Priority Quests, either individually or by group, with the right click menu.".Loc());
 
             ImGui.Spacing();
             ImGui.Separator();
@@ -71,22 +81,22 @@ internal sealed class QuestJournalComponent
 
         ImGui.SameLine();
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
-        if (ImGui.InputTextWithHint(string.Empty, "Search quests and categories", ref Filter.SearchText, 256))
+        if (ImGui.InputTextWithHint(string.Empty, "Search quests and categories".Loc(), ref Filter.SearchText, 256))
         {
             UpdateFilter();
         }
 
         if (_filteredSections.Count > 0)
         {
-            using ImRaii.TableDisposable table = ImRaii.Table("Quests", 3, ImGuiTableFlags.NoSavedSettings);
+            using var table = ImRaii.Table("Quests", 3, ImGuiTableFlags.NoSavedSettings);
             if (!table)
             {
                 return;
             }
 
-            ImGui.TableSetupColumn("Name", ImGuiTableColumnFlags.NoHide);
-            ImGui.TableSetupColumn("Supported", ImGuiTableColumnFlags.WidthFixed, 100 * ImGui.GetIO().FontGlobalScale);
-            ImGui.TableSetupColumn("Completed", ImGuiTableColumnFlags.WidthFixed, 100 * ImGui.GetIO().FontGlobalScale);
+            ImGui.TableSetupColumn("Name".Loc(), ImGuiTableColumnFlags.NoHide);
+            ImGui.TableSetupColumn("Supported".Loc(), ImGuiTableColumnFlags.WidthFixed, 100f.Scale());
+            ImGui.TableSetupColumn("Completed".Loc(), ImGuiTableColumnFlags.WidthFixed, 100f.Scale());
             ImGui.TableHeadersRow();
 
             foreach(FilteredSection section in _filteredSections)
@@ -96,7 +106,7 @@ internal sealed class QuestJournalComponent
         }
         else
         {
-            ImGui.Text("No quest or category matches your search.");
+            ImGui.Text("No quest or category matches your search.".Loc());
         }
     }
 
@@ -173,7 +183,7 @@ internal sealed class QuestJournalComponent
 
         bool open = ImGui.TreeNodeEx(filter.Genre.Name, ImGuiTreeNodeFlags.SpanFullWidth);
 
-        _questJournalUtils.ShowQuestGroupContextMenu($"DrawGenre{filter.Genre.Id}", filter.Quests);
+        _questJournalUtils.ShowQuestGroupContextMenu(_genreMenuNotes.Get(filter.Genre.Id), filter.Quests);
 
         ImGui.TableNextColumn();
         DrawCount(supported, total);
@@ -202,21 +212,19 @@ internal sealed class QuestJournalComponent
         bool fate = false;
         //bool repeatable = false;
         string lastChecked = "";
-        string lastCheckedLong = "";
-        string questDescription = $"{questInfo.Name} ({questInfo.QuestId})";
+        string questDescription = _questDescriptions.Get(questInfo);
         if (_questRegistry.TryGetQuest(questInfo.QuestId, out quest))
         {
             if (quest.Root.LastChecked.Date != null)
             {
-                lastCheckedLong = $"\nLast checked: {quest.Root.LastChecked}";
                 int since = (int)quest.Root.LastChecked.Since(DateTime.Now)!.Value.TotalDays;
                 if (since < 7)
                 {
-                    lastChecked = $"{since}d";
+                    lastChecked = _lastCheckedDays.Get(since);
                 }
                 else
                 {
-                    lastChecked = $"{since / 7}w";
+                    lastChecked = _lastCheckedWeeks.Get(since / 7);
                 }
             }
             if ((quest.Root.Comment ?? "").Contains("FATE"))
@@ -251,58 +259,52 @@ internal sealed class QuestJournalComponent
         }
 
         ImGui.SetCursorPosX(ImGui.GetCursorPosX() + spacing);
-        string defaultReason;
-        string reason = defaultReason = "<no reason specified>";
-        if (quest != null)
-        {
-            reason = (quest.Root.Comment ?? defaultReason).Split('\n', 2)[0];
-        }
 
         if (_questFunctions.IsQuestRemoved(questInfo.QuestId))
         {
             if (_uiUtils.ChecklistItem(lastChecked, ImGuiColors.DalamudGrey, FontAwesomeIcon.Minus))
             {
-                ImGui.SetTooltip("This quest is not available.");
+                ImGui.SetTooltip("This quest is not available.".Loc());
             }
         }
         else if (fate)
         {
             if (_uiUtils.ChecklistItem(lastChecked, ImGuiColors.DalamudOrange, FontAwesomeIcon.ExclamationTriangle))
             {
-                ImGui.SetTooltip($"This quest requires completing a FATE.{lastCheckedLong}");
+                ImGui.SetTooltip($"{"This quest requires completing a FATE.".Loc()}{LastCheckedLong(quest)}");
             }
         }
         else if (quest is { Root.Disabled: false })
         {
-            List<ValidationIssue> issues = _questValidator.GetIssues(quest.Id);
-            if (issues.Any(x => x.Severity == EIssueSeverity.Error))
+            (bool hasError, int issueCount) = _questValidator.GetIssueSummary(quest.Id);
+            if (hasError)
             {
                 if (_uiUtils.ChecklistItem(lastChecked, ImGuiColors.DalamudRed, FontAwesomeIcon.ExclamationTriangle))
                 {
-                    ImGui.SetTooltip("This quest could not be loaded.");
+                    ImGui.SetTooltip("This quest could not be loaded.".Loc());
                 }
             }
-            else if (issues.Count > 0)
+            else if (issueCount > 0)
             {
                 if (_uiUtils.ChecklistItem(lastChecked, ImGuiColors.ParsedBlue, FontAwesomeIcon.InfoCircle))
                 {
-                    ImGui.SetTooltip("This quest had validation issues.");
+                    ImGui.SetTooltip("This quest had validation issues.".Loc());
                 }
             }
             else if (_uiUtils.ChecklistItem(lastChecked, true))
             {
-                ImGui.SetTooltip($"This quest is supported.{lastCheckedLong}" + (!reason.Equals(defaultReason, StringComparison.Ordinal) ? $"\nComment: {reason}" : ""));
+                string defaultReason = "<no reason specified>".Loc();
+                string reason = FirstCommentLine(quest, defaultReason);
+                ImGui.SetTooltip($"{"This quest is supported.".Loc()}{LastCheckedLong(quest)}" + (!reason.Equals(defaultReason, StringComparison.Ordinal) ? $"\n{"Comment".Loc()}: {reason}" : ""));
             }
         }
         else
         {
-            if (quest == null)
-            {
-                reason = "No quest path.";
-            }
             if (_uiUtils.ChecklistItem(lastChecked, false))
             {
-                ImGui.SetTooltip($"This quest is not yet supported.{lastCheckedLong}" + (!reason.Equals(defaultReason, StringComparison.Ordinal) ? $"\nReason: {reason}" : ""));
+                string defaultReason = "<no reason specified>".Loc();
+                string reason = quest == null ? "No quest path.".Loc() : FirstCommentLine(quest, defaultReason);
+                ImGui.SetTooltip($"{"This quest is not yet supported.".Loc()}{LastCheckedLong(quest)}" + (!reason.Equals(defaultReason, StringComparison.Ordinal) ? $"\n{"Reason".Loc()}: {reason}" : ""));
             }
         }
 
@@ -311,30 +313,47 @@ internal sealed class QuestJournalComponent
         _uiUtils.ChecklistItem(text, color, icon);
     }
 
-    private static void DrawCount(int count, int total)
+    // 提示框才用到的文字只在顯示時組：同一幀、同一個 quest 物件，內容與先組好相同。
+    private static string LastCheckedLong(Quest? quest)
     {
-        string len = 9999.ToString(CultureInfo.CurrentCulture);
+        return quest != null && quest.Root.LastChecked.Date != null ? $"\nLast checked: {quest.Root.LastChecked}" : "";
+    }
+
+    private static string FirstCommentLine(Quest quest, string defaultReason)
+    {
+        return (quest.Root.Comment ?? defaultReason).Split('\n', 2)[0];
+    }
+
+    private void DrawCount(int count, int total)
+    {
+        string text = _countTexts.Get((count, total));
         ImGui.PushFont(UiBuilder.MonoFont);
 
         if (total == 0)
         {
-            ImGui.TextColored(ImGuiColors.DalamudGrey, $"{"-".PadLeft(len.Length)} / {"-".PadLeft(len.Length)}");
+            ImGui.TextColored(ImGuiColors.DalamudGrey, text);
+        }
+        else if (count == total)
+        {
+            ImGui.TextColored(ImGuiColors.ParsedGreen, text);
         }
         else
         {
-            string text =
-                $"{count.ToString(CultureInfo.CurrentCulture).PadLeft(len.Length)} / {total.ToString(CultureInfo.CurrentCulture).PadLeft(len.Length)}";
-            if (count == total)
-            {
-                ImGui.TextColored(ImGuiColors.ParsedGreen, text);
-            }
-            else
-            {
-                ImGui.TextUnformatted(text);
-            }
+            ImGui.TextUnformatted(text);
         }
 
         ImGui.PopFont();
+    }
+
+    private static string FormatCount(int count, int total)
+    {
+        string len = 9999.ToString(CultureInfo.CurrentCulture);
+        if (total == 0)
+        {
+            return $"{"-".PadLeft(len.Length)} / {"-".PadLeft(len.Length)}";
+        }
+
+        return $"{count.ToString(CultureInfo.CurrentCulture).PadLeft(len.Length)} / {total.ToString(CultureInfo.CurrentCulture).PadLeft(len.Length)}";
     }
 
     public void UpdateFilter()
@@ -486,6 +505,11 @@ internal sealed class QuestJournalComponent
             return false;
         }
 
+        if (filter.HideCompleted && _questFunctions.IsQuestComplete(questInfo.QuestId))
+        {
+            return false;
+        }
+
         return true;
     }
 
@@ -507,16 +531,18 @@ internal sealed class QuestJournalComponent
     {
         public bool AvailableOnly;
         public bool HideNoPaths;
+        public bool HideCompleted;
         public string SearchText = string.Empty;
 
-        public bool AdvancedFiltersActive => AvailableOnly || HideNoPaths;
+        public bool AdvancedFiltersActive => AvailableOnly || HideNoPaths || HideCompleted;
 
         public FilterConfiguration WithoutName()
         {
             return new()
             {
                 AvailableOnly = AvailableOnly,
-                HideNoPaths = HideNoPaths
+                HideNoPaths = HideNoPaths,
+                HideCompleted = HideCompleted
             };
         }
     }
