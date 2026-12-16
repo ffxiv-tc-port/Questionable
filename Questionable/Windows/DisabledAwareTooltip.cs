@@ -32,14 +32,7 @@ internal static class DisabledAwareTooltip
     {
         using (ImRaii.PushColor(ImGuiCol.TextDisabled, color ?? default, color.HasValue))
         {
-            ImGui.SameLine();
-
-            using (ImRaii.PushFont(UiBuilder.IconFont))
-            {
-                ImGui.TextDisabled(icon.ToIconString());
-            }
-
-            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            if (HelpIconHovered(icon: icon))
             {
                 using (FullAlpha())
                 using (ImRaii.Tooltip())
@@ -49,5 +42,19 @@ internal static class DisabledAwareTooltip
                 }
             }
         }
+    }
+
+    /// <summary>畫 <see cref="HelpMarker"/> 的圖示（接在同一行），回傳滑鼠是否停在上面；說明框由呼叫端畫。</summary>
+    public static bool HelpIconHovered(ImGuiHoveredFlags hoveredFlags = ImGuiHoveredFlags.AllowWhenDisabled,
+        FontAwesomeIcon icon = FontAwesomeIcon.InfoCircle)
+    {
+        ImGui.SameLine();
+
+        using (ImRaii.PushFont(UiBuilder.IconFont))
+        {
+            ImGui.TextDisabled(icon.ToIconString());
+        }
+
+        return ImGui.IsItemHovered(hoveredFlags);
     }
 }

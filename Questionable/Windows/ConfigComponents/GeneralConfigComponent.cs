@@ -191,13 +191,7 @@ internal sealed class GeneralConfigComponent : ConfigComponent
             Save();
         }
 
-        ImGui.SameLine();
-        using (ImRaii.PushFont(UiBuilder.IconFont))
-        {
-            ImGui.TextDisabled(FontAwesomeIcon.InfoCircle.ToIconString());
-        }
-
-        if (ImGui.IsItemHovered())
+        if (DisabledAwareTooltip.HelpIconHovered(ImGuiHoveredFlags.None))
         {
             using (ImRaii.Tooltip())
             using (ImRaii.TextWrapPos(ImGui.GetFontSize() * 35.0f))
@@ -407,13 +401,7 @@ internal sealed class GeneralConfigComponent : ConfigComponent
                     Save();
                 }
 
-                ImGui.SameLine();
-                using (ImRaii.PushFont(UiBuilder.IconFont))
-                {
-                    ImGui.TextDisabled(FontAwesomeIcon.InfoCircle.ToIconString());
-                }
-
-                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                if (DisabledAwareTooltip.HelpIconHovered())
                 {
                     using (DisabledAwareTooltip.FullAlpha())
                     using (ImRaii.Tooltip())
@@ -434,13 +422,7 @@ internal sealed class GeneralConfigComponent : ConfigComponent
                     Save();
                 }
 
-                ImGui.SameLine();
-                using (ImRaii.PushFont(UiBuilder.IconFont))
-                {
-                    ImGui.TextDisabled(FontAwesomeIcon.InfoCircle.ToIconString());
-                }
-
-                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                if (DisabledAwareTooltip.HelpIconHovered())
                 {
                     using (DisabledAwareTooltip.FullAlpha())
                     using (ImRaii.Tooltip())
@@ -461,13 +443,7 @@ internal sealed class GeneralConfigComponent : ConfigComponent
                     Save();
                 }
 
-                ImGui.SameLine();
-                using (ImRaii.PushFont(UiBuilder.IconFont))
-                {
-                    ImGui.TextDisabled(FontAwesomeIcon.InfoCircle.ToIconString());
-                }
-
-                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                if (DisabledAwareTooltip.HelpIconHovered())
                 {
                     using (DisabledAwareTooltip.FullAlpha())
                     using (ImRaii.Tooltip())
