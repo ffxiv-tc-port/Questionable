@@ -28,26 +28,8 @@ internal sealed class LifestreamIpc(IDalamudPluginInterface pluginInterface, ILo
     /// reached: this is read every frame while an aethernet shortcut waits to arrive, and answering
     /// "busy" would keep that wait from ever noticing that Lifestream has given up.
     /// </summary>
-    public bool IsBusy
-    {
-        get
-        {
-            try
-            {
-                return _isBusy.InvokeFunc();
-            }
-            catch(IpcError e)
-            {
-                if (!_loggedIsBusyError)
-                {
-                    _loggedIsBusyError = true;
-                    _logger.LogWarning(e, "Could not query lifestream busy state, probably not installed; assuming not busy");
-                }
-
-                return false;
-            }
-        }
-    }
+    public bool IsBusy => IpcInvoke.InvokeOrFalse(_isBusy, ref _loggedIsBusyError, _logger,
+        "Could not query lifestream busy state, probably not installed; assuming not busy");
 
     /// <summary>
     /// 請 Lifestream 中止它目前的傳送／移動。Lifestream 沒載入、端點不在或對方擲例外時只寫一行記錄就略過：

@@ -1,5 +1,6 @@
 using System;
 using System.Reflection;
+using Dalamud.Plugin.Ipc;
 using Dalamud.Plugin.Ipc.Exceptions;
 using Dalamud.Plugin.Services;
 using Microsoft.Extensions.Logging;
@@ -59,6 +60,28 @@ internal static class IpcInvoke
         catch (Exception e) when (IsSafeIpcFailure(e))
         {
             logger.LogWarning(e, message, args);
+        }
+    }
+
+    /// <summary>
+    /// Reads a bool endpoint; on <see cref="IpcError"/> returns false and logs <paramref name="message"/> as a Warning
+    /// only the first time (<paramref name="failureLogged"/> stays set afterwards).
+    /// </summary>
+    public static bool InvokeOrFalse(ICallGateSubscriber<bool> gate, ref bool failureLogged, ILogger logger, string message)
+    {
+        try
+        {
+            return gate.InvokeFunc();
+        }
+        catch(IpcError e)
+        {
+            if (!failureLogged)
+            {
+                failureLogged = true;
+                logger.LogWarning(e, message);
+            }
+
+            return false;
         }
     }
 

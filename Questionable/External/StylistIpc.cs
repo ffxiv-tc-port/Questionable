@@ -25,26 +25,8 @@ internal sealed class StylistIpc
     /// that task StillRunning forever. Falling through to <see cref="UpdateGearset"/> instead hits
     /// the already-guarded path, which logs and moves on.
     /// </summary>
-    public bool IsBusy
-    {
-        get
-        {
-            try
-            {
-                return _isBusy.InvokeFunc();
-            }
-            catch(IpcError e)
-            {
-                if (!_loggedIsBusyError)
-                {
-                    _loggedIsBusyError = true;
-                    _logger.LogWarning(e, "Could not query stylist busy state, probably not installed; assuming not busy");
-                }
-
-                return false;
-            }
-        }
-    }
+    public bool IsBusy => IpcInvoke.InvokeOrFalse(_isBusy, ref _loggedIsBusyError, _logger,
+        "Could not query stylist busy state, probably not installed; assuming not busy");
 
     public void UpdateGearset()
     {
