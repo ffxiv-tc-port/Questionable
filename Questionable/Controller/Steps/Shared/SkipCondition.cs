@@ -350,7 +350,7 @@ internal static class SkipCondition
                 return true;
             }
 
-            if (step is { Aetheryte: { } aethernetShard, InteractionType: EInteractionType.AttuneAethernetShard } &&
+            if (step is { AethernetShard: { } aethernetShard, InteractionType: EInteractionType.AttuneAethernetShard } &&
                 aetheryteFunctions.IsAetheryteUnlocked(aethernetShard))
             {
                 logger.LogInformation("Skipping step, as aethernet shard is unlocked");
