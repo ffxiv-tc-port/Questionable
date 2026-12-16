@@ -42,10 +42,8 @@ internal static class AetheryteFreeOrFavored
         AetheryteFunctions aetheryteFunctions,
         GameFunctions gameFunctions,
         ICondition condition,
-        ILogger<DoRegister> logger) : TaskExecutor<Register>
+        ILogger<DoRegister> logger) : RetriedInteractionExecutor<Register>(condition, logger)
     {
-        private readonly InteractionRetry _retry = new();
-
         protected override bool Start()
         {
             if (!aetheryteFunctions.IsAetheryteUnlocked(Task.AetheryteLocation))
@@ -56,7 +54,7 @@ internal static class AetheryteFreeOrFavored
             if (aetheryteFunctions.CanRegisterFreeOrFavoriteAetheryte(Task.AetheryteLocation) ==
                 AetheryteRegistrationResult.NotPossible)
             {
-                logger.LogInformation("Could not register aetheryte {AetheryteLocation} as free or favored",
+                Logger.LogInformation("Could not register aetheryte {AetheryteLocation} as free or favored",
                     Task.AetheryteLocation);
                 return false;
             }
@@ -64,28 +62,15 @@ internal static class AetheryteFreeOrFavored
             return true;
         }
 
-        public override ETaskResult Update()
+        protected override bool IsDone()
         {
-            if (aetheryteFunctions.CanRegisterFreeOrFavoriteAetheryte(Task.AetheryteLocation) ==
-                AetheryteRegistrationResult.NotPossible)
-            {
-                return ETaskResult.TaskComplete;
-            }
-
-            if (_retry.ShouldSend(condition, logger, Task))
-            {
-                bool sent = false;
-                ProgressContext = InteractionProgressContext.FromActionUseOrDefault(() =>
-                    sent = gameFunctions.InteractWith((uint)Task.AetheryteLocation, ObjectKind.Aetheryte));
-                _retry.OnTried(sent);
-            }
-
-            return ETaskResult.StillRunning;
+            return aetheryteFunctions.CanRegisterFreeOrFavoriteAetheryte(Task.AetheryteLocation) ==
+                AetheryteRegistrationResult.NotPossible;
         }
 
-        public override bool ShouldInterruptOnDamage()
+        protected override bool Interact()
         {
-            return true;
+            return gameFunctions.InteractWith((uint)Task.AetheryteLocation, ObjectKind.Aetheryte);
         }
     }
 }

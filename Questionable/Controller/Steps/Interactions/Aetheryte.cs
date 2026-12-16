@@ -42,43 +42,28 @@ internal static class Aetheryte
         AetheryteFunctions aetheryteFunctions,
         GameFunctions gameFunctions,
         ICondition condition,
-        ILogger<DoAttune> logger) : TaskExecutor<Attune>
+        ILogger<DoAttune> logger) : RetriedInteractionExecutor<Attune>(condition, logger)
     {
-        private readonly InteractionRetry _retry = new();
-
         protected override bool Start()
         {
             if (!aetheryteFunctions.IsAetheryteUnlocked(Task.AetheryteLocation))
             {
-                logger.LogInformation("Attuning to aetheryte {Aetheryte}", Task.AetheryteLocation);
+                Logger.LogInformation("Attuning to aetheryte {Aetheryte}", Task.AetheryteLocation);
                 return true;
             }
 
-            logger.LogInformation("Already attuned to aetheryte {Aetheryte}", Task.AetheryteLocation);
+            Logger.LogInformation("Already attuned to aetheryte {Aetheryte}", Task.AetheryteLocation);
             return false;
         }
 
-        public override ETaskResult Update()
+        protected override bool IsDone()
         {
-            if (aetheryteFunctions.IsAetheryteUnlocked(Task.AetheryteLocation))
-            {
-                return ETaskResult.TaskComplete;
-            }
-
-            if (_retry.ShouldSend(condition, logger, Task))
-            {
-                bool sent = false;
-                ProgressContext = InteractionProgressContext.FromActionUseOrDefault(() =>
-                    sent = gameFunctions.InteractWith((uint)Task.AetheryteLocation, ObjectKind.Aetheryte));
-                _retry.OnTried(sent);
-            }
-
-            return ETaskResult.StillRunning;
+            return aetheryteFunctions.IsAetheryteUnlocked(Task.AetheryteLocation);
         }
 
-        public override bool ShouldInterruptOnDamage()
+        protected override bool Interact()
         {
-            return true;
+            return gameFunctions.InteractWith((uint)Task.AetheryteLocation, ObjectKind.Aetheryte);
         }
     }
 }

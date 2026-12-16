@@ -53,46 +53,31 @@ internal static class AetherCurrent
     (
         GameFunctions gameFunctions,
         ICondition condition,
-        ILogger<DoAttune> logger) : TaskExecutor<Attune>
+        ILogger<DoAttune> logger) : RetriedInteractionExecutor<Attune>(condition, logger)
     {
-        private readonly InteractionRetry _retry = new();
-
         protected override bool Start()
         {
             if (!gameFunctions.IsAetherCurrentUnlocked(Task.AetherCurrentId))
             {
-                logger.LogInformation("Attuning to aether current {AetherCurrentId} / {DataId}", Task.AetherCurrentId,
+                Logger.LogInformation("Attuning to aether current {AetherCurrentId} / {DataId}", Task.AetherCurrentId,
                     Task.DataId);
                 return true;
             }
 
-            logger.LogInformation("Already attuned to aether current {AetherCurrentId} / {DataId}",
+            Logger.LogInformation("Already attuned to aether current {AetherCurrentId} / {DataId}",
                 Task.AetherCurrentId,
                 Task.DataId);
             return false;
         }
 
-        public override ETaskResult Update()
+        protected override bool IsDone()
         {
-            if (gameFunctions.IsAetherCurrentUnlocked(Task.AetherCurrentId))
-            {
-                return ETaskResult.TaskComplete;
-            }
-
-            if (_retry.ShouldSend(condition, logger, Task))
-            {
-                bool sent = false;
-                ProgressContext = InteractionProgressContext.FromActionUseOrDefault(() =>
-                    sent = gameFunctions.InteractWith(Task.DataId, ObjectKind.EventObj));
-                _retry.OnTried(sent);
-            }
-
-            return ETaskResult.StillRunning;
+            return gameFunctions.IsAetherCurrentUnlocked(Task.AetherCurrentId);
         }
 
-        public override bool ShouldInterruptOnDamage()
+        protected override bool Interact()
         {
-            return true;
+            return gameFunctions.InteractWith(Task.DataId, ObjectKind.EventObj);
         }
     }
 }
