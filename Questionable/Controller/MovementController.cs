@@ -61,8 +61,20 @@ internal sealed class MovementController
     /// <inheritdoc cref="LandRetryIntervalSeconds"/>
     private const int LandMaxAttempts = 5;
 
+    /// <summary>尋路被別的插件取消（或網格換代）時，同一個目的地最多重算幾次；用完照舊當失敗。</summary>
+    private const int MaxExternalCancelRetries = 2;
+
     private CancellationTokenSource? _cancellationTokenSource;
-    private Task<List<Vector3>>? _pathfindTask;
+    private PendingPathfind? _pathfindTask;
+
+    /// <summary>這一個目的地已經因為被別人取消而重算幾次；<see cref="PrepareNavigation"/> 歸零。</summary>
+    private int _externalCancelRetries;
+
+    /// <summary>發出這次尋路時的區域；換了區就不重算（舊座標在新區域沒有意義）。</summary>
+    private ushort _pathfindTerritory;
+
+    /// <summary>這條路線第一段的網格世代（新端點才有）；之後每段與交給 vnavmesh 前都要同一代。</summary>
+    private long? _routeEpoch;
 
     /// <summary>單例；建構時不能注入（互相依賴），第一次用到才解析並留著，避免每幀解析。</summary>
     private QuestController? _questController;
@@ -238,8 +250,41 @@ internal sealed class MovementController
         {
             if (_pathfindTask.IsCompletedSuccessfully)
             {
-                logger.LogInformation("Pathfinding complete, got {Count} points", _pathfindTask.Result.Count);
-                if (_pathfindTask.Result.Count == 0)
+                NavPathResult result = _pathfindTask.Result;
+                List<Vector3> path = result.Path;
+                logger.LogInformation("Pathfinding complete, got {Count} points", path.Count);
+                if (result.Epoch != null && result.Status != NavPathStatus.Complete)
+                {
+                    logger.LogInformation("Pathfinding status {Status}, gap to destination {Gap:F1}y",
+                        result.Status, result.GapToTarget);
+                }
+
+                if (result.Status == NavPathStatus.Cancelled || IsStaleEpoch(result.Epoch))
+                {
+                    // 自己的 30 秒期限到了＝真的算不出來，照舊當失敗；其餘（別人 CancelAll、換區、重載網格）重算。
+                    if (_cancellationTokenSource is not { IsCancellationRequested: true } &&
+                        TryRestartPathfindAfterExternalCancel())
+                    {
+                        return;
+                    }
+
+                    FailUnableToCompletePathfinding();
+                }
+
+                if (result.Status == NavPathStatus.NotReady)
+                {
+                    FailUnableToCompletePathfinding();
+                }
+
+                // 舊端點的部分路徑最後一點就是原終點；補回去＝之後的 AdjustPath／重算流程與舊端點完全相同。
+                if (result.Status is NavPathStatus.Partial or NavPathStatus.WithinRange && path.Count > 0)
+                {
+                    path = [.. path, Destination.Position];
+                }
+
+                _routeEpoch ??= result.Epoch;
+                if (result.Status is not (NavPathStatus.Complete or NavPathStatus.Partial or NavPathStatus.WithinRange) ||
+                    path.Count == 0)
                 {
                     if (!Destination.IsFlying && condition[ConditionFlag.InFlight])
                     {
@@ -262,7 +307,18 @@ internal sealed class MovementController
                     throw new PathfindingFailedException("Pathfinding complete, got 0 points");
                 }
 
-                List<Vector3> navPoints = _pathfindTask.Result.Skip(1).ToList();
+                // 換代只會在框架執行緒上發生 ⇒ 這裡讀到的世代到下面 MoveTo 之前不會變。
+                if (_routeEpoch is { } routeEpoch && navmeshIpc.GetMeshEpoch() is { } meshEpoch && meshEpoch != routeEpoch)
+                {
+                    if (TryRestartPathfindAfterExternalCancel())
+                    {
+                        return;
+                    }
+
+                    FailUnableToCompletePathfinding();
+                }
+
+                List<Vector3> navPoints = path.Skip(1).ToList();
                 Vector3 start = objectTable[0]?.Position ?? navPoints[0];
                 if (Destination.IsFlying && !condition[ConditionFlag.InFlight] && condition[ConditionFlag.Mounted])
                 {
@@ -297,7 +353,7 @@ internal sealed class MovementController
                 navPoints = Destination.PartialRoute.Concat(navPoints).ToList();
                 logger.LogInformation("Navigating via route: [{Route}]",
                     string.Join(" → ",
-                        _pathfindTask.Result.Select(x => x.ToString("G", CultureInfo.InvariantCulture))));
+                        path.Select(x => x.ToString("G", CultureInfo.InvariantCulture))));
 
                 Destination.PathEnd = navPoints.Count > 0 ? navPoints[^1] : null;
                 navmeshIpc.MoveTo(navPoints, Destination.IsFlying);
@@ -308,11 +364,7 @@ internal sealed class MovementController
             }
             else if (_pathfindTask.IsCompleted)
             {
-                const string error = "Unable to complete pathfinding task";
-                logger.LogWarning(error);
-                //_commandManager.ProcessCommand("/vnav rebuild");
-                Stop();
-                throw new PathfindingFailedException(error);
+                FailUnableToCompletePathfinding();
             }
         }
 
@@ -516,6 +568,7 @@ internal sealed class MovementController
         float? stopDistance, float verticalStopDistance, bool land, bool useNavmesh)
     {
         ResetPathfinding();
+        _externalCancelRetries = 0;
 
         // 新的導航請求一律當作重新起算：「垂直卡住 → 人又走遠了（回到一般導航分支）→ 之後再靠近」
         // 這條路走不到 Stop()，殘留的起算時間會讓下一次的逾時判斷提早觸發。
@@ -548,6 +601,12 @@ internal sealed class MovementController
         logger.LogInformation("Pathfinding to {Destination}", Destination);
 
         Destination.NavmeshCalculations++;
+        StartPathfind(to, fly);
+    }
+
+    /// <summary>從玩家目前位置對 <paramref name="to"/> 發出尋路（<see cref="Destination"/> 不動）。</summary>
+    private void StartPathfind(Vector3 to, bool fly)
+    {
         _cancellationTokenSource = new();
         _cancellationTokenSource.CancelAfter(TimeSpan.FromSeconds(30));
 
@@ -577,9 +636,45 @@ internal sealed class MovementController
             startPosition = startPosition with { Y = startPosition.Y + 0.2f };
         }
 
+        _pathfindTerritory = clientState.TerritoryType;
         _pathfindTask =
             navmeshIpc.Pathfind(startPosition, to, fly, _cancellationTokenSource.Token);
         _pathfindingSnapshot = true;
+    }
+
+    private bool IsStaleEpoch(long? epoch) => epoch is { } e && _routeEpoch is { } r && e != r;
+
+    /// <summary>尋路被別人取消或網格換代時，從目前位置對同一個目的地整條重算。</summary>
+    /// <returns><see langword="false"/>＝不重算（次數用完、換區、讀取畫面中），呼叫端照舊當失敗。</returns>
+    private bool TryRestartPathfindAfterExternalCancel()
+    {
+        if (Destination == null || _externalCancelRetries >= MaxExternalCancelRetries ||
+            clientState.TerritoryType != _pathfindTerritory || gameFunctions.IsLoadingScreenVisible() ||
+            objectTable[0] == null)
+        {
+            return false;
+        }
+
+        _externalCancelRetries++;
+        logger.LogInformation(
+            "Pathfinding was cancelled by another plugin or a navmesh reload; retrying ({Attempt}/{Max}) to {Destination}",
+            _externalCancelRetries, MaxExternalCancelRetries, Destination);
+        _cancellationTokenSource?.Dispose();
+        _cancellationTokenSource = null;
+        _routeEpoch = null;
+        Destination.PartialRoute.Clear();
+        StartPathfind(Destination.Position, Destination.IsFlying);
+        return true;
+    }
+
+    [DoesNotReturn]
+    private void FailUnableToCompletePathfinding()
+    {
+        const string error = "Unable to complete pathfinding task";
+        logger.LogWarning(error);
+        //_commandManager.ProcessCommand("/vnav rebuild");
+        Stop();
+        throw new PathfindingFailedException(error);
     }
 
     public void NavigateTo(EMovementType type, uint? dataId, List<Vector3> to, bool fly, bool sprint,
@@ -616,6 +711,7 @@ internal sealed class MovementController
         }
 
         _pathfindTask = null;
+        _routeEpoch = null;
         _pathfindingSnapshot = false;
         ReleaseMovementStartedSentinel();
     }

@@ -38,6 +38,18 @@ internal sealed class NavmeshIpc(IDalamudPluginInterface pluginInterface, ILogge
     private readonly ICallGateSubscriber<Vector3, bool, float, Vector3?> _queryPointOnFloor =
         pluginInterface.GetIpcSubscriber<Vector3, bool, float, Vector3?>("vnavmesh.Query.Mesh.PointOnFloor");
 
+    // 帶狀態的尋路與網格世代（vnavmesh 7.30.0.19 起）；型別與提供端逐字一致，沒有這兩支時退回 Nav.PathfindCancelable。
+    private readonly ICallGateSubscriber<Vector3, Vector3, bool, float, string, CancellationToken,
+            Task<(List<Vector3> Path, int Status, long Epoch, float GapToTarget)>> _navPathfindWithStatus =
+        pluginInterface.GetIpcSubscriber<Vector3, Vector3, bool, float, string, CancellationToken,
+            Task<(List<Vector3> Path, int Status, long Epoch, float GapToTarget)>>("vnavmesh.Nav.PathfindWithStatus");
+    private readonly ICallGateSubscriber<long> _navMeshEpoch = pluginInterface.GetIpcSubscriber<long>("vnavmesh.Nav.MeshEpoch");
+
+    /// <summary>新端點不可用（擲 IpcError）之後，到這個 <see cref="Environment.TickCount64"/> 時刻前直接走舊端點。</summary>
+    private long _withStatusRetryAt;
+
+    private int _withStatusFallbackLogged;
+
     public bool IsReady
     {
         get
@@ -84,33 +96,79 @@ internal sealed class NavmeshIpc(IDalamudPluginInterface pluginInterface, ILogge
         }
     }
 
-    public Task<List<Vector3>> Pathfind(Vector3 localPlayerPosition, Vector3 targetPosition, bool fly,
+    public PendingPathfind Pathfind(Vector3 localPlayerPosition, Vector3 targetPosition, bool fly,
         CancellationToken cancellationToken)
     {
+        Task<List<Vector3>> legacy;
         try
         {
-            IExposedPlugin? plugin = pluginInterface.InstalledPlugins.FirstOrDefault(x =>
-                x.InternalName == "vnavmesh" && x.IsLoaded);
-            if (plugin != null && plugin.Version < new Version(1, 2, 3, 2))
-            {
-                throw new IpcValueNullError("vnavmesh", typeof(Version), 0);
-            }
-            // 🔑 租約優先：拿到就只影響 Questionable 自己這段移動，放約／逾時自動還原。
-            // 🔴 拿不到（vnavmesh 沒裝，或版本早於 7.20.0.37）就退回既有的全域寫入 ——
-            //    全域寫入擲 IpcNotReadyError 時這次 Pathfind() 照樣失敗。
-            if (!TouchLease())
-                _pathSetTolerance.InvokeAction(PathTolerance);
-            return _navPathfind.InvokeFunc(localPlayerPosition, targetPosition, fly, cancellationToken);
+            Task<(List<Vector3> Path, int Status, long Epoch, float GapToTarget)>? withStatus =
+                PrepareAndTryPathfindWithStatus(localPlayerPosition, targetPosition, fly, cancellationToken);
+            if (withStatus != null)
+                return new PendingPathfind(withStatus);
+            legacy = _navPathfind.InvokeFunc(localPlayerPosition, targetPosition, fly, cancellationToken);
         }
         catch(IpcNotReadyError e)
         {
             _logger.LogWarning(e, "Could not pathfind via navmesh");
-            return Task.FromException<List<Vector3>>(e);
+            legacy = Task.FromException<List<Vector3>>(e);
         }
         catch(IpcValueNullError e)
         {
             _logger.LogWarning(e, "Unsupported version of vnavmesh");
-            return Task.FromException<List<Vector3>>(e);
+            legacy = Task.FromException<List<Vector3>>(e);
+        }
+
+        return new PendingPathfind(legacy);
+    }
+
+    /// <summary>目前網格世代；vnavmesh 沒有這支（舊版、沒裝）時回 <see langword="null"/>。</summary>
+    public long? GetMeshEpoch()
+    {
+        try
+        {
+            return _navMeshEpoch.InvokeFunc();
+        }
+        catch(IpcError)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>版本檢查與路徑容許值照舊；之後先試 Nav.PathfindWithStatus，不可用回 <see langword="null"/>（由呼叫端走舊端點）。</summary>
+    private Task<(List<Vector3> Path, int Status, long Epoch, float GapToTarget)>? PrepareAndTryPathfindWithStatus(
+        Vector3 localPlayerPosition, Vector3 targetPosition, bool fly, CancellationToken cancellationToken)
+    {
+        IExposedPlugin? plugin = pluginInterface.InstalledPlugins.FirstOrDefault(x =>
+            x.InternalName == "vnavmesh" && x.IsLoaded);
+        if (plugin != null && plugin.Version < new Version(1, 2, 3, 2))
+        {
+            throw new IpcValueNullError("vnavmesh", typeof(Version), 0);
+        }
+        // 🔑 租約優先：拿到就只影響 Questionable 自己這段移動，放約／逾時自動還原。
+        // 🔴 拿不到（vnavmesh 沒裝，或版本早於 7.20.0.37）就退回既有的全域寫入 ——
+        //    全域寫入擲 IpcNotReadyError 時這次 Pathfind() 照樣失敗。
+        if (!TouchLease())
+            _pathSetTolerance.InvokeAction(PathTolerance);
+
+        long now = Environment.TickCount64;
+        if (now < Interlocked.Read(ref _withStatusRetryAt))
+            return null;
+        try
+        {
+            // 擁有者給了，別的插件的 Nav.PathfindCancelOwned 就碰不到這一筆；Nav.PathfindCancelAll 照舊會取消。
+            return _navPathfindWithStatus.InvokeFunc(localPlayerPosition, targetPosition, fly, 0f, LeaseOwner,
+                cancellationToken);
+        }
+        catch(IpcError e)
+        {
+            // 型別不符也是 IpcError：一樣退回舊端點；每分鐘重探一次，讓中途更新 vnavmesh 不必重開遊戲。
+            Interlocked.Exchange(ref _withStatusRetryAt, now + LeaseProbeIntervalMilliseconds);
+            if (Interlocked.Exchange(ref _withStatusFallbackLogged, 1) == 0)
+                _logger.LogInformation(
+                    "vnavmesh 沒有帶狀態的尋路端點（沒裝、版本早於 7.30.0.19，或型別不符：{Error}），改用 Nav.PathfindCancelable",
+                    e.GetType().Name);
+            return null;
         }
     }
 
@@ -425,6 +483,56 @@ internal sealed class NavmeshIpc(IDalamudPluginInterface pluginInterface, ILogge
         catch (Exception e)
         {
             _logger.LogInformation(e, "交回 vnavmesh 移動租約時發生非 IPC 例外，已忽略（那把會自行逾時）");
+        }
+    }
+}
+
+/// <summary>vnavmesh <c>NavmeshManager.PathfindStatus</c> 的鏡像；數值與提供端逐一相同（提供端只增不改）。</summary>
+internal enum NavPathStatus
+{
+    Complete = 0,
+    Partial = 1,
+    WithinRange = 2,
+    NoStartPoint = 3,
+    NoEndPoint = 4,
+    NotReady = 5,
+    Cancelled = 6,
+    Error = 7,
+}
+
+/// <param name="Path">Partial／WithinRange 時不含原終點。</param>
+/// <param name="Epoch">算的那一代網格；舊端點＝<see langword="null"/>。</param>
+/// <param name="GapToTarget">最後一點到終點的水平距離；沒有路徑或舊端點＝-1。</param>
+internal readonly record struct NavPathResult(List<Vector3> Path, NavPathStatus Status, long? Epoch, float GapToTarget);
+
+/// <summary>一筆還在算或算完的尋路：新端點或舊端點其中之一。只輪詢、不掛接續。</summary>
+internal sealed class PendingPathfind
+{
+    private readonly Task<(List<Vector3> Path, int Status, long Epoch, float GapToTarget)>? _withStatus;
+    private readonly Task<List<Vector3>>? _legacy;
+
+    public PendingPathfind(Task<(List<Vector3> Path, int Status, long Epoch, float GapToTarget)> withStatus)
+        => _withStatus = withStatus;
+
+    public PendingPathfind(Task<List<Vector3>> legacy) => _legacy = legacy;
+
+    public bool IsCompleted => _withStatus?.IsCompleted ?? _legacy!.IsCompleted;
+
+    public bool IsCompletedSuccessfully => _withStatus?.IsCompletedSuccessfully ?? _legacy!.IsCompletedSuccessfully;
+
+    /// <summary>只在 <see cref="IsCompletedSuccessfully"/> 時讀。舊端點的空路徑記成 <see cref="NavPathStatus.Error"/>（舊判準「0 點＝找不到路」）。</summary>
+    public NavPathResult Result
+    {
+        get
+        {
+            if (_withStatus != null)
+            {
+                var r = _withStatus.Result;
+                return new(r.Path ?? [], (NavPathStatus)r.Status, r.Epoch, r.GapToTarget);
+            }
+
+            List<Vector3> path = _legacy!.Result ?? [];
+            return new(path, path.Count > 0 ? NavPathStatus.Complete : NavPathStatus.Error, null, -1);
         }
     }
 }
