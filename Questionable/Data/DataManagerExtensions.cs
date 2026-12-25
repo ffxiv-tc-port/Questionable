@@ -3,10 +3,12 @@ using Lumina.Excel;
 using Lumina.Text.Payloads;
 using Lumina.Text.ReadOnly;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 namespace Questionable.Data;
 
 public static class DataManagerExtensions
@@ -94,6 +96,15 @@ public static class DataManagerExtensions
     private const int MinTemplateLetters = 3;
 
     /// <summary>
+    /// 每次對話框開啟都會對同一批問句重建樣板；NonBacktracking 建一條要 0.7～2.5 MB 暫存、留存約 0.7 MB，
+    /// 所以以完整樣式字串為鍵共用（<see cref="Regex"/> 不可變、可跨執行緒比對）。滿了整批清掉，留存上限約 12 MB。
+    /// </summary>
+    private const int MaxCachedTemplates = 16;
+
+    private static readonly Dictionary<string, Regex> TemplateCache = new(StringComparer.Ordinal);
+    private static readonly Lock TemplateCacheLock = new();
+
+    /// <summary>
     /// 比對畫面文字用的整句錨定樣板：固定文字逐字、換行巨集可有可無，會代入文字的巨集（名稱、數字、
     /// 條件句、顏色之類）的位置接受任意字串。沒有這種巨集，或固定文字的字母數字不到
     /// <see cref="MinTemplateLetters"/> 個時回 <see langword="null"/>，呼叫端照舊逐字比。
@@ -143,8 +154,28 @@ public static class DataManagerExtensions
             return null;
         }
 
+        string source = pattern.Append(@"\z").ToString();
+        lock (TemplateCacheLock)
+        {
+            if (TemplateCache.TryGetValue(source, out Regex? cached))
+            {
+                return cached;
+            }
+        }
+
         // NonBacktracking：預設引擎在多個 .* 之間回溯，最壞情況隨巨集數成指數成長；這個保證線性時間。
-        return new Regex(pattern.Append(@"\z").ToString(), RegexOptions.Singleline | RegexOptions.NonBacktracking);
+        Regex regex = new(source, RegexOptions.Singleline | RegexOptions.NonBacktracking);
+        lock (TemplateCacheLock)
+        {
+            if (TemplateCache.Count >= MaxCachedTemplates)
+            {
+                TemplateCache.Clear();
+            }
+
+            TemplateCache[source] = regex;
+        }
+
+        return regex;
     }
 }
 
